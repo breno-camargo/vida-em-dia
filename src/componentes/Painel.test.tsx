@@ -26,6 +26,18 @@ describe('Painel', () => {
     expect(fonte).toContain('dialogo?.close()')
     expect(fonte).toContain('anterior?.isConnected')
   })
+  // O preventDefault() do evento cancel do <dialog> só é honrado pelo Chrome
+  // enquanto houver ativação do usuário. Sem ela o diálogo fecha por baixo do
+  // React, que segue montado, e o painel vira uma tela em branco sem saída —
+  // alcançável desde que fechar() passou a poder recusar fechar (confirmação de
+  // descarte). Tratar o Esc no keydown impede o pedido de fechamento de nascer.
+  it('trata o Esc no keydown, não só no cancel do dialogo', () => {
+    const fonte = readFileSync(new URL('./Painel.tsx', import.meta.url), 'utf8')
+    expect(fonte).toMatch(/onKeyDown=\{e => \{ if \(e\.key !== 'Escape'/)
+    expect(fonte).toContain('e.stopPropagation()')
+    // O onCancel continua, para os outros pedidos de fechamento (voltar do Android).
+    expect(fonte).toContain('onCancel={e => { e.preventDefault(); pedirFechamento() }}')
+  })
   it('a alça de arraste é decoração, fora da ordem de tabulação', () => {
     const html = renderToStaticMarkup(<Painel titulo="Prova" fechar={() => {}}><p>conteúdo</p></Painel>)
     expect(html).toContain('<div class="alca-painel" aria-hidden="true">')

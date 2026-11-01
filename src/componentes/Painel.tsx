@@ -33,7 +33,19 @@ export function Painel({ titulo, fechar, children, centralizado = false, acao, f
       if (anterior?.isConnected) anterior.focus({ preventScroll: true })
     }
   }, [])
-  return <dialog ref={ref} tabIndex={-1} className={`painel-modal${centralizado ? ' painel-centralizado' : ''}`} aria-label={titulo} onCancel={e => { e.preventDefault(); if (fechamentoLivre) fechar() }}>
+  // O Esc chega ao <dialog> como pedido de fechamento nativo, e o
+  // preventDefault() do evento cancel só é honrado pelo Chrome enquanto houver
+  // ativação do usuário: sem ela o diálogo fecha por baixo do React, que segue
+  // montado, e o painel vira uma tela em branco sem saída. Tratar o Esc já no
+  // keydown impede o pedido de nascer. Conferido em Chrome headless: com a
+  // confirmação de descarte aberta, o Esc seguinte fechava o editor por baixo
+  // dela e "Voltar" devolvia um painel invisível.
+  // O onCancel fica como rede para os outros pedidos de fechamento, como o
+  // gesto de voltar do Android.
+  const pedirFechamento = () => { if (fechamentoLivre) fechar() }
+  return <dialog ref={ref} tabIndex={-1} className={`painel-modal${centralizado ? ' painel-centralizado' : ''}`} aria-label={titulo}
+    onKeyDown={e => { if (e.key !== 'Escape' || e.defaultPrevented) return; e.preventDefault(); e.stopPropagation(); pedirFechamento() }}
+    onCancel={e => { e.preventDefault(); pedirFechamento() }}>
     <div className={`topo-painel${!centralizado && fechamentoLivre ? ' topo-arrastavel' : ''}`}
       onPointerDown={e => {
         if (centralizado || !fechamentoLivre || !e.isPrimary || e.button !== 0) return

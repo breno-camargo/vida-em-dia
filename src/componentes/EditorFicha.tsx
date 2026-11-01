@@ -17,7 +17,7 @@ export function EditorFicha({ ficha, iniciais, exercicios, fechar }: { ficha: Fi
   const formularioId = useId()
   const formularioRef = useRef<HTMLFormElement>(null)
   const buscaRef = useRef<HTMLInputElement>(null)
-  const acoes = useRef(new Map<string, HTMLDivElement | null>())
+  const acoes = useRef(new Map<string, HTMLDivElement>())
   const foco = useRef<{ id: string; direcao: number } | null>(null)
   const voltarAoTopo = useRef(false)
   const [nome, definirNome] = useState(ficha.nome)
@@ -83,7 +83,7 @@ export function EditorFicha({ ficha, iniciais, exercicios, fechar }: { ficha: Fi
     {itens.map((item, indice) => <details className="item-ficha exercicio-recolhivel" key={item.id}><summary onClick={recolherDetalhesSuavemente} className="cabecalho-exercicio"><MiniaturaExercicio id={item.exercicio_id} nome={exercicios.find(ex => ex.id === item.exercicio_id)?.nome} abrir={() => definirAjuda(exercicios.find(ex => ex.id === item.exercicio_id) ?? null)} /><span className="resumo-exercicio"><strong>{indice + 1}. {exercicios.find(ex => ex.id === item.exercicio_id)?.nome ?? 'Exercício removido'}</strong><small>{exercicios.find(ex => ex.id === item.exercicio_id)?.tipo === 'cardio' ? 'Cardio · duração registrada durante o treino' : `${item.series_planejadas} séries · ${item.descanso_segundos ?? 90} s de descanso`}</small></span><ChevronDown className="seta-exercicio" size={20} aria-hidden="true" /></summary><div className="conteudo-exercicio">
       {exercicios.find(ex => ex.id === item.exercicio_id)?.tipo !== 'cardio' && <><SelecionarSeries valor={item.series_planejadas} confirmar={series_planejadas => alterar(item.id, { series_planejadas })} />
       <SelecionarDescanso valor={item.descanso_segundos ?? 90} confirmar={async descanso_segundos => { alterar(item.id, { descanso_segundos }) }} /></>}
-      <div className="acoes" ref={no => { acoes.current.set(item.id, no) }}><button type="button" disabled={indice === 0} onClick={() => mover(indice, -1)} aria-label="Mover exercício para cima">Subir</button><button type="button" disabled={indice === itens.length - 1} onClick={() => mover(indice, 1)} aria-label="Mover exercício para baixo">Descer</button><button type="button" onClick={() => retirar(indice)}>Retirar</button></div>
+      <div className="acoes" ref={no => { if (no) acoes.current.set(item.id, no); else acoes.current.delete(item.id) }}><button type="button" disabled={indice === 0} onClick={() => mover(indice, -1)} aria-label="Mover exercício para cima">Subir</button><button type="button" disabled={indice === itens.length - 1} onClick={() => mover(indice, 1)} aria-label="Mover exercício para baixo">Descer</button><button type="button" onClick={() => retirar(indice)}>Retirar</button></div>
     </div></details>)}
     <p role="status" className="sr-only">{aviso}</p>
     <label>Buscar para adicionar<input ref={buscaRef} value={busca} onChange={e => definirBusca(e.target.value)} placeholder="Nome do exercício" /></label>
