@@ -214,7 +214,10 @@ async function receber(usuario:string,nome:NomeSync,linhas:Remoto[]){
           if(assinatura(combinado)!==assinatura(vencedor))combinado.atualizado_em=new Date(Math.max(Date.now(),Date.parse(r.atualizado_em),Date.parse(local.atualizado_em))+1).toISOString()
           r=combinado
         }
-        r={...r,user_id:usuario,id:local?.id??novoUuid(),sync_automatico:local?.sync_automatico??false,ultimo_backup:local?.ultimo_backup,ultima_sincronizacao:local?.ultima_sincronizacao}
+        // apagado_em nunca é aceito para o perfil: o app não o remove e, sem
+        // essa trava, uma linha removida na conta deixaria o aparelho sem
+        // configuração a cada sincronização.
+        r={...r,user_id:usuario,id:local?.id??novoUuid(),apagado_em:null,sync_automatico:local?.sync_automatico??false,ultimo_backup:local?.ultimo_backup,ultima_sincronizacao:local?.ultima_sincronizacao}
       }
       if(!local||Date.parse(r.atualizado_em)>=Date.parse(local.atualizado_em)){
         if(['medidas_corporais','atividade_diaria','agua_dia','consumo_diario_meta'].includes(nome)&&!r.apagado_em){

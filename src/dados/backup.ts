@@ -2,8 +2,9 @@ import { tiposCardio } from './tiposCardio'
 import { eliminado } from './retencao'
 import { eliminarNaTransacao } from './eliminacao'
 import { validarDominioBackup, validarReferenciasBackup } from './validacaoBackup'
+import { ehTabelaUnicaPorData, tabelasUnicasPorData } from './modelos'
 import { banco, tabela, tabelasDados, identidadeAtual, geracaoAtual } from './banco'
-import { comExclusaoSync, controle, filaBanco, pendencias, recibos, conflitos } from '../sincronizacao/armazenamento'
+import { comExclusaoSync, controle, filaBanco, pausaRestauracao, pendencias, recibos, conflitos } from '../sincronizacao/armazenamento'
 export type LinhaBackup = Record<string, unknown> & { id:string; atualizado_em:string }
 export interface Backup { app:'vida-em-dia'; versao:1; schema:number; criado_em:string; fotos_incluidas:boolean; tabelas:Record<string,LinhaBackup[]> }
 export const blobParaJson = async (blob:Blob) => {
@@ -20,8 +21,29 @@ export async function exportarBackup(fotos=true,incluirRemovidos=false):Promise<
   while(mudou){mudou=false;for(const[nome,vinculos]of Object.entries(refs)){const antes=linhas[nome];const ids=vinculos.map(([campo,pai])=>[campo,new Set(linhas[pai].map(r=>r.id))] as const);linhas[nome]=antes.filter(r=>ids.every(([campo,pais])=>r[campo]===undefined||pais.has(String(r[campo]))));if(antes.length!==linhas[nome].length)mudou=true}}
  }
  for(const foto of linhas.fotos??[]){for(const campo of ['imagem_local','miniatura_local']){const valor=foto[campo];if(valor instanceof Blob){if(fotos)foto[campo]=await blobParaJson(valor);else delete foto[campo]}}}
+ // Não entregar um arquivo que a própria restauração recusaria depois: as
+ // tabelas únicas por data aceitam um só registro ativo por dia. Avisar aqui é
+ // o que permite ao usuário corrigir o dia antes de confiar no backup.
+ for(const nome of tabelasUnicasPorData){
+  const datas=new Set<string>()
+  for(const r of (linhas[nome]??[]).filter(r=>!r.apagado_em)){
+   const data=String(r.data)
+   if(datas.has(data))throw new Error(`Há dois registros ativos em ${data} (${nome}). Revise esse dia no app antes de exportar o backup.`)
+   datas.add(data)
+  }
+ }
  if(geracao!==geracaoAtual())throw new Error('A identidade mudou. Exportação cancelada.')
  return {app:'vida-em-dia',versao:1,schema:banco.verno,criado_em:new Date().toISOString(),fotos_incluidas:fotos,tabelas:linhas}
+}
+const chavesPerigosas=['__proto__','constructor','prototype']
+// A conferência precisa descer em arrays e objetos aninhados: itens de combo e
+// reduções de série são objetos livres dentro da linha. Aninhamento além do que
+// o domínio usa (máximo 3 níveis) também é recusado.
+function temChavePerigosa(valor:unknown,profundidade=0):boolean{
+ if(!valor||typeof valor!=='object'||valor instanceof Blob)return false
+ if(profundidade>8)return true
+ if(Array.isArray(valor))return valor.some(item=>temChavePerigosa(item,profundidade+1))
+ return Object.keys(valor).some(k=>chavesPerigosas.includes(k)||temChavePerigosa((valor as Record<string,unknown>)[k],profundidade+1))
 }
 export function validarBackup(valor:unknown):Backup{
  if(!valor||typeof valor!=='object')throw new Error('Arquivo de backup inválido.')
@@ -37,13 +59,19 @@ export function validarBackup(valor:unknown):Backup{
     ids.add(r.id);continue
    }
    if(!r||typeof r!=='object'||typeof r.id!=='string'||!r.id||ids.has(r.id)||!Number.isFinite(Date.parse(r.atualizado_em))||!Number.isFinite(Date.parse(String(r.criado_em)))||(r.apagado_em!==null&&!Number.isFinite(Date.parse(String(r.apagado_em))))||!(r.user_id===null||typeof r.user_id==='string'))throw new Error(`Registro inválido em ${nome}.`);ids.add(r.id)
-   if(Object.keys(r).some(k=>['__proto__','constructor','prototype'].includes(k)))throw new Error('Campo inválido no backup.')
+   if(temChavePerigosa(r))throw new Error('Campo inválido no backup.')
    validarLinha(nome,r)
    if(nome==='fotos')for(const campo of ['imagem_local','miniatura_local']){const v=r[campo];if(v!==undefined){const f=v as {tipo:string;mime:string;base64:string};if(!f||f.tipo!=='blob'||typeof f.mime!=='string'||typeof f.base64!=='string'||!/^image\/(jpeg|png|webp|gif)$/.test(f.mime)||!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(f.base64))throw new Error('Foto inválida no backup.')}}
   }
-  if(['medidas_corporais','atividade_diaria','agua_dia','configuracoes'].includes(nome)){const chaves=new Set();for(const r of linhas.filter(r=>!r.apagado_em)){const chave=nome==='configuracoes'?r.chave:r.data;if(typeof chave!=='string'||chaves.has(chave))throw new Error(`Registros duplicados ou sem data em ${nome}.`);chaves.add(chave)}}
+  if(ehTabelaUnicaPorData(nome)){const datas=new Set<string>();for(const r of linhas.filter(r=>!r.apagado_em)){if(typeof r.data!=='string'||datas.has(r.data))throw new Error(`Registros duplicados ou sem data em ${nome}${typeof r.data==='string'?` (${r.data})`:''}.`);datas.add(r.data)}}
  }
- if(b.tabelas.configuracoes.filter(r=>r.chave==='principal'&&!r.apagado_em).length!==1)throw new Error('Configuração principal ausente ou duplicada.')
+ // O perfil é uma linha única por identidade e o app nunca o remove. O índice
+ // &chave não distingue removidos, iniciarBanco não recria quando encontra uma
+ // linha apagada e eliminarNaTransacao recusa limpá-la: por isso uma segunda
+ // linha chave:'principal', ainda que marcada como removida, sobrescreve o
+ // perfil na mesclagem e deixa o app sem configuração e sem recuperação.
+ const perfis=b.tabelas.configuracoes
+ if(perfis.length!==1||perfis[0].chave!=='principal'||perfis[0].apagado_em!==null)throw new Error('Configuração principal ausente, duplicada ou removida no backup.')
  validarReferenciasBackup(b.tabelas)
  return b
 }
@@ -78,14 +106,13 @@ export async function importarBackup(arquivo:unknown,modo:'mesclar'|'substituir'
  return comExclusaoSync(async()=>{
  const usuario=(await controle.get('usuario'))?.valor
  if(verificarAntes&&usuario)throw new Error('O vínculo local mudou durante a conexão. Confirme a mesclagem novamente.')
- if(modo==='substituir'){
-  // A pausa é durável ANTES de substituir a base. Se o app fechar, nenhum
-  // envio pode consumir a fila anterior ou desfazer silenciosamente a restauração.
-  await filaBanco.transaction('rw',controle,pendencias,recibos,conflitos,async()=>{
-   if(usuario)await controle.put({chave:'restauracao',valor:b.criado_em})
-   await pendencias.clear();await recibos.clear();await conflitos.clear()
-  })
- }
+ // A pausa é durável ANTES de substituir a base: enquanto ela existir,
+ // prepararFilaInterna recusa enviar, então nenhuma fila antiga pode desfazer a
+ // restauração nem se o app fechar no meio. Ela continua valendo quando a gravação
+ // falha: o usuário já pediu para descartar o estado local deste aparelho, então a
+ // fila antiga não pode subir para a conta enquanto ele não retomar. Quem avisa
+ // disso na tela é BackupConfiguracoes, nos dois desfechos.
+ if(modo==='substituir'&&usuario&&!await pausaRestauracao())await controle.put({chave:'restauracao',valor:b.criado_em})
  await banco.transaction('rw',banco.tables,async()=>{
   if(verificarAntes)await verificarAntes()
   if(modo==='substituir'){
@@ -104,9 +131,11 @@ export async function importarBackup(arquivo:unknown,modo:'mesclar'|'substituir'
    if(eliminado(local))continue
    if(eliminado(r)){await t.put(r);continue}
    if(t.name==='configuracoes'){const principal=await t.where('chave').equals(String(r.chave)).first();if(principal){local=principal;r={...r,id:principal.id}}}
-   if(['medidas_corporais','atividade_diaria','agua_dia'].includes(t.name)&&!r.apagado_em){const conflito=await t.where('data').equals(String(r.data)).filter(l=>!l.apagado_em&&l.id!==r.id).first();if(conflito)throw new Error(`Já existe outro registro em ${String(r.data)} (${t.name}). Mesclagem cancelada; revise os registros antes de importar.`)}
+   if(ehTabelaUnicaPorData(t.name)&&!r.apagado_em){const conflito=await t.where('data').equals(String(r.data)).filter(l=>!l.apagado_em&&l.id!==r.id).first();if(conflito)throw new Error(`Já existe outro registro em ${String(r.data)} (${t.name}). Mesclagem cancelada; revise os registros antes de importar.`)}
    if(!local||Date.parse(r.atualizado_em)>Date.parse(local.atualizado_em)){
-    if(t.name==='fotos'&&local){for(const campo of ['imagem_local','miniatura_local'])if(!b.fotos_incluidas&&r[campo]===undefined)r[campo]=local[campo]}
+    // Uma linha sem blob nunca destrói a imagem local, qualquer que seja o
+    // fotos_incluidas do arquivo: só o arquivo que TRAZ a foto pode trocá-la.
+    if(t.name==='fotos'&&local){for(const campo of ['imagem_local','miniatura_local'])if(r[campo]===undefined)r[campo]=local[campo]}
     await t.put(r)
    } else if(t.name==='fotos'&&local&&!local.apagado_em&&b.fotos_incluidas&&r.atualizado_em===local.atualizado_em) {
     const enriquecida={...local};let mudou=false
@@ -115,6 +144,12 @@ export async function importarBackup(arquivo:unknown,modo:'mesclar'|'substituir'
    }
   }}
   for(const t of tabelasDados().filter(t=>t.name!=='configuracoes'))for(const r of await t.filter(eliminado).toArray())await eliminarNaTransacao(t.name,r.id,r.eliminado_em)
+ })
+ // A fila só é descartada DEPOIS que os dados entraram. Quando a transação aborta,
+ // as pendências continuam íntegras e voltam a valer assim que o usuário retomar;
+ // antes, elas eram apagadas mesmo numa restauração que falhava.
+ if(modo==='substituir')await filaBanco.transaction('rw',pendencias,recibos,conflitos,async()=>{
+  await pendencias.clear();await recibos.clear();await conflitos.clear()
  })
  })
 }

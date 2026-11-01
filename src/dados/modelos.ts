@@ -95,6 +95,12 @@ export interface Configuracao extends Registro {
   sexo_calculo_energia?: 'masculino' | 'feminino'
   nivel_atividade_energia?: 'sedentaria' | 'leve' | 'moderada' | 'intensa'
 }
+// Única fonte da lista: validação de backup, importação e sincronização precisam
+// concordar. Quando ela foi duplicada, consumo_diario_meta ficou de fora de duas
+// cópias e um backup com duas metas no mesmo dia travava a sincronização.
+export const tabelasUnicasPorData = ['medidas_corporais', 'atividade_diaria', 'agua_dia', 'consumo_diario_meta'] as const
+export type TabelaUnicaPorData = typeof tabelasUnicasPorData[number]
+export const ehTabelaUnicaPorData = (nome: string): nome is TabelaUnicaPorData => (tabelasUnicasPorData as readonly string[]).includes(nome)
 export interface Tabelas {
   exercicios: Exercicio; fichas: Ficha; ficha_exercicios: FichaExercicio
   treinos: Treino; series_treino: SerieTreino; cardio_sessoes: CardioSessao
