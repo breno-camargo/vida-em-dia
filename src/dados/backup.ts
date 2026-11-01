@@ -5,6 +5,7 @@ import { validarDominioBackup, validarReferenciasBackup } from './validacaoBacku
 import { ehTabelaUnicaPorData, tabelasUnicasPorData } from './modelos'
 import { banco, tabela, tabelasDados, identidadeAtual, geracaoAtual } from './banco'
 import { comExclusaoSync, controle, filaBanco, pausaRestauracao, pendencias, recibos, conflitos } from '../sincronizacao/armazenamento'
+import { bytes } from './backupCriptografado'
 export type LinhaBackup = Record<string, unknown> & { id:string; atualizado_em:string }
 export interface Backup { app:'vida-em-dia'; versao:1; schema:number; criado_em:string; fotos_incluidas:boolean; tabelas:Record<string,LinhaBackup[]> }
 export const blobParaJson = async (blob:Blob) => {
@@ -97,7 +98,7 @@ function validarLinha(nome:string,r:LinhaBackup){
  for(const c of ['inicio','fim','concluida_em','descanso_fim','ultimo_backup','ultima_sincronizacao'])if(r[c]!==undefined&&r[c]!==null&&!Number.isFinite(Date.parse(String(r[c]))))throw new Error(`Horário inválido em ${nome}.`)
  validarDominioBackup(nome,r)
 }
-function decodificar(b:Backup){const tabelas:Record<string,LinhaBackup[]>={};for(const[nome,linhas]of Object.entries(b.tabelas)){tabelas[nome]=linhas.map(r=>({...r}));if(nome==='fotos')for(const r of tabelas[nome])for(const campo of ['imagem_local','miniatura_local']){const f=r[campo] as {mime:string;base64:string}|undefined;if(f){const s=atob(f.base64),bytes=Uint8Array.from(s,c=>c.charCodeAt(0));r[campo]=new Blob([bytes],{type:f.mime})}}}return tabelas}
+function decodificar(b:Backup){const tabelas:Record<string,LinhaBackup[]>={};for(const[nome,linhas]of Object.entries(b.tabelas)){tabelas[nome]=linhas.map(r=>({...r}));if(nome==='fotos')for(const r of tabelas[nome])for(const campo of ['imagem_local','miniatura_local']){const f=r[campo] as {mime:string;base64:string}|undefined;if(f){r[campo]=new Blob([bytes(f.base64)],{type:f.mime})}}}return tabelas}
 export async function importarBackup(arquivo:unknown,modo:'mesclar'|'substituir',verificarAntes?:()=>Promise<void>){
  const b=validarBackup(arquivo),dados=decodificar(b)
  const dono=identidadeAtual()

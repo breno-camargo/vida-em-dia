@@ -149,3 +149,18 @@ test('recuse exportar um arquivo que a própria restauração recusaria',async()
  await tabela('medidas_corporais').add({...criarRegistro(),data:'2026-03-03',peso:81})
  await expect(exportarBackup(false)).rejects.toThrow('Há dois registros ativos em 2026-03-03 (medidas_corporais)')
 })
+test('restaure foto grande byte a byte, atravessando o bloco do decodificador',async()=>{
+ // O decodificador compartilhado trabalha em blocos de 32768 caracteres de base64;
+ // uma foto maior que isso atravessa o limite, onde um erro de índice corromperia a
+ // imagem em silêncio. 90000 bytes variados cobrem os 256 valores possíveis.
+ const cru=new Uint8Array(90000);for(let i=0;i<cru.length;i++)cru[i]=(i*7+i%251)%256
+ const foto={...criarRegistro(),tipo:'maquina' as const,data:'2026-10-14',angulo:null,tamanho_bytes:cru.length,imagem_local:new Blob([cru],{type:'image/png'})}
+ await tabela('fotos').add(foto)
+ const b=JSON.parse(JSON.stringify(await exportarBackup(true)))
+ expect(b.tabelas.fotos[0].imagem_local.base64.length).toBeGreaterThan(32768)
+ await tabela('fotos').clear()
+ await importarBackup(b,'substituir')
+ const voltou=new Uint8Array(await (await tabela('fotos').get(foto.id))!.imagem_local!.arrayBuffer())
+ expect(voltou.length).toBe(cru.length)
+ expect(Array.from(voltou)).toEqual(Array.from(cru))
+})

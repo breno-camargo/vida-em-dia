@@ -7,7 +7,12 @@ export async function apagarBancoAtual(confirmado:boolean,aceitarPendencias:bool
  return comExclusaoSync(async()=>{
   if(await pendenciasLimpeza()&&!aceitarPendencias)throw new Error('Há envios ou remoções de fotos pendentes. Confirme a perda dessas pendências.')
   const atual=banco,dono=identidadeAtual()
-  try{await atual.delete()}catch{if(atual===banco&&identidadeAtual()===dono)await atual.open();throw new Error('Não foi possível apagar este banco. Feche as outras abas e tente novamente.')}
+  // Reabrir é melhor esforço: uma falha ao reabrir não pode roubar do usuário a
+  // orientação sobre a falha real, que segue como causa para diagnóstico.
+  try{await atual.delete()}catch(e){
+   try{if(atual===banco&&identidadeAtual()===dono)await atual.open()}catch{/* banco segue fechado; quem orienta é a mensagem abaixo */}
+   throw new Error('Não foi possível apagar este banco. Feche as outras abas e tente novamente.',{cause:e})
+  }
  })
 }
 export async function apagarLegado(confirmacao:string){

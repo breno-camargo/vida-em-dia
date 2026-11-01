@@ -12,7 +12,9 @@ function base64(bytes: Uint8Array) {
  let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192))
  return btoa(s)
 }
-function bytes(s: unknown): Uint8Array<ArrayBuffer> {
+// Exportada para a importação de fotos em backup.ts usar o mesmo decodificador:
+// decodifica em blocos e recusa base64 inválido com a mensagem do app.
+export function bytes(s: unknown): Uint8Array<ArrayBuffer> {
  if (typeof s !== 'string' || s.length % 4 || /[^A-Za-z0-9+/=]/.test(s) || s.slice(0, -2).includes('=') || !/^[A-Za-z0-9+/]*(?:={1,2})?$/.test(s.slice(-4))) throw new Error(FORMATO_INVALIDO)
  const tamanho = s.length / 4 * 3 - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0)
  const resultado = new Uint8Array(tamanho)
@@ -33,7 +35,10 @@ export function conferirTamanho(tamanho: number) {
  if (tamanho > LIMITE_BACKUP) throw new Error('O arquivo ou conteúdo ultrapassa 250 MB. Importe um backup menor.')
 }
 // Conta UTF-8 sem alocar outra cópia integral do texto só para conferir o limite.
+// Cada unidade UTF-16 pesa pelo menos 1 byte, então o comprimento recusa o excesso
+// antes da varredura; o total vai a conferência uma única vez, fora do laço.
 function conferirTexto(texto: string) {
+ conferirTamanho(texto.length)
  let tamanho=0
  for(let i=0;i<texto.length;i++){
   const c=texto.charCodeAt(i)
@@ -41,8 +46,8 @@ function conferirTexto(texto: string) {
   else if(c<2048)tamanho+=2
   else if(c>=0xd800&&c<=0xdbff&&texto.charCodeAt(i+1)>=0xdc00&&texto.charCodeAt(i+1)<=0xdfff){tamanho+=4;i++}
   else tamanho+=3
-  conferirTamanho(tamanho)
  }
+ conferirTamanho(tamanho)
 }
 export function validarSenhaBackup(senha: string, repetida: string) {
  if (Array.from(senha).length < 12) throw new Error('Use uma senha com pelo menos 12 caracteres.')

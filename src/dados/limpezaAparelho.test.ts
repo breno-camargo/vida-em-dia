@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { abrirIdentidade, banco, tabela } from './banco'
 import { iniciarBanco } from './configuracoes'
 import { criarRegistro } from './repositorio'
@@ -33,4 +33,21 @@ test('sucesso tardio de A não apaga o banco de B após troca de identidade',asy
  const outra='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
  await expect(excluirContaConfirmada(async()=>{await abrirIdentidade(outra);await iniciarBanco();await tabela('fichas').put({...criarRegistro(),id:'B',nome:'Somente B',ordem:1});return{concluido:true}})).rejects.toThrow('identidade mudou')
  expect((await tabela('fichas').get('B'))?.nome).toBe('Somente B')
+})
+test('falha ao apagar reabre o banco, mantém a orientação ao usuário e preserva a causa',async()=>{
+ const orientacao='Não foi possível apagar este banco. Feche as outras abas e tente novamente.'
+ const causa=new Error('UnknownError: banco travado por outra aba')
+ const apagar=vi.spyOn(banco,'delete').mockRejectedValue(causa)
+ const primeiro=await apagarBancoAtual(true,true).catch((e:unknown)=>e)
+ apagar.mockRestore()
+ expect((primeiro as Error).message).toBe(orientacao)
+ expect((primeiro as Error).cause).toBe(causa)
+ expect(banco.isOpen()).toBe(true)
+ expect((await tabela('fichas').get('ficha'))?.nome).toBe('Preservar')
+ const apagarDeNovo=vi.spyOn(banco,'delete').mockRejectedValue(causa)
+ const reabrir=vi.spyOn(banco,'open').mockRejectedValue(new Error('DatabaseClosedError'))
+ const segundo=await apagarBancoAtual(true,true).catch((e:unknown)=>e)
+ apagarDeNovo.mockRestore();reabrir.mockRestore()
+ expect((segundo as Error).message).toBe(orientacao)
+ expect((segundo as Error).cause).toBe(causa)
 })
