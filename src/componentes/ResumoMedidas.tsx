@@ -19,7 +19,7 @@ export function ResumoMedidas({ registros, visao, navegar }: { registros: Medida
   const infoGrafico = camposMedidas.find(([campo]) => campo === campoGrafico)!
   return <>
     <section className="peso-resumo-medidas"><div><span>Último peso</span><strong>{peso?.peso === undefined ? '—' : formatarValorMedida('peso', peso.peso)}{peso && <small> kg</small>}</strong></div><p>{peso ? formatarDataMedida(peso.data) : 'Ainda não informado'}</p></section>
-    <div className="abas-medidas" aria-label="Visualização das medidas">{([['resumo', 'Resumo'], ['evolucao', 'Evolução'], ['historico', 'Histórico']] as const).map(([valor, nome]) => <button type="button" key={valor} aria-pressed={visao === valor} onClick={() => navegar(valor)}>{nome}</button>)}</div>
+    <div className="abas-medidas" role="group" aria-label="Visualização das medidas">{([['resumo', 'Resumo'], ['evolucao', 'Evolução'], ['historico', 'Histórico']] as const).map(([valor, nome]) => <button type="button" key={valor} aria-pressed={visao === valor} onClick={() => navegar(valor)}>{nome}</button>)}</div>
     {visao === 'resumo' && <section className="resumo-todas-medidas"><h2>Suas medidas</h2><p className="nota-resumo">Último valor informado, com a data de cada registro.</p><div className="grade-resumo-medidas">{camposMedidas.filter(([campo]) => ['busto', 'cintura', 'abdomen', 'quadril'].includes(campo)).map(([campo, nome, unidade]) => {
       const registro = ultimo(campo)
       return <div key={campo}><span>{nome}</span><strong>{registro?.[campo] === undefined ? '—' : formatarValorMedida(campo, registro[campo]!)}{registro && <small> {unidade}</small>}</strong><p>{registro ? formatarDataMedida(registro.data) : 'Não informada'}</p></div>

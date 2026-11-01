@@ -9,13 +9,36 @@ export function Painel({ titulo, fechar, children, centralizado = false, acao, f
     if (ref.current) ref.current.style.transform = ''
     arrasto.current = null
   }
-  useEffect(() => { ref.current?.showModal(); ref.current?.focus({ preventScroll: true }); const estilo = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = estilo } }, [])
+  useEffect(() => {
+    const dialogo = ref.current, anterior = document.activeElement as HTMLElement | null
+    // Quem o conteúdo quis focar. Não serve ler [autofocus]: o React não emite
+    // esse atributo, ele chama focus() no commit — e no commit o <dialog> ainda
+    // está fechado, portanto display:none, e o focus() não tem efeito algum.
+    // Por isso o pedido é explícito, por data-foco-inicial. Verificado no Chrome
+    // headless: com autoFocus o campo ficava sem foco e o diálogo o recebia.
+    const pedido = dialogo?.querySelector<HTMLElement>('[data-foco-inicial]')
+    dialogo?.showModal()
+    // Sem pedido explícito, o foco vai para o próprio painel, para que o título
+    // seja lido antes do conteúdo.
+    if (pedido?.isConnected) pedido.focus({ preventScroll: true }); else dialogo?.focus({ preventScroll: true })
+    const estilo = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = estilo
+      // O painel fecha por desmontagem. As etapas de remoção do <dialog> apenas o
+      // tiram do top layer: só as de close devolvem o foco. Sem o close() e o
+      // focus() daqui, o foco caía no <body> e quem usa teclado precisava tabular
+      // desde o início da página para voltar ao botão que abriu o painel.
+      dialogo?.close()
+      if (anterior?.isConnected) anterior.focus({ preventScroll: true })
+    }
+  }, [])
   return <dialog ref={ref} tabIndex={-1} className={`painel-modal${centralizado ? ' painel-centralizado' : ''}`} aria-label={titulo} onCancel={e => { e.preventDefault(); if (fechamentoLivre) fechar() }}>
     <div className={`topo-painel${!centralizado && fechamentoLivre ? ' topo-arrastavel' : ''}`}
       onPointerDown={e => {
         if (centralizado || !fechamentoLivre || !e.isPrimary || e.button !== 0) return
         const alvo = e.target as Element
-        if (alvo.closest('button,a,input,select,textarea,[role=button]') && !alvo.closest('.alca-painel')) return
+        if (alvo.closest('button,a,input,select,textarea,[role=button]')) return
         // O gesto assume o controle mesmo se a animação de entrada ainda não terminou.
         ref.current?.getAnimations().forEach(animacao => {
           if ('animationName' in animacao && animacao.animationName === 'subir-painel') animacao.cancel()
@@ -35,11 +58,11 @@ export function Painel({ titulo, fechar, children, centralizado = false, acao, f
         if (arrasto.current?.id !== e.pointerId) return
         const distancia = Math.max(arrasto.current.distancia, e.clientY - arrasto.current.inicio)
         const velocidade = distancia / Math.max(1, performance.now() - arrasto.current.tempo)
-        const deveFechar = distancia >= 40 || (distancia >= 18 && velocidade > 0.3)
+        const deveFechar = distancia >= 96 || (distancia >= 56 && velocidade > 0.5)
         restaurar()
         if (deveFechar) fechar()
       }} onPointerCancel={restaurar} onLostPointerCapture={restaurar}>
-    {!centralizado && fechamentoLivre && <button type="button" className="alca-painel" aria-label="Arraste para baixo para fechar o painel" onClick={e => { if (e.detail === 0) fechar() }}><span aria-hidden="true" /></button>}
+    {!centralizado && fechamentoLivre && <div className="alca-painel" aria-hidden="true"><span /></div>}
     <header><h2>{titulo}</h2>{acao}{fechamentoLivre && <button type="button" className="botao-icone" onClick={fechar} aria-label="Fechar painel">✕</button>}</header></div>
     <div className="conteudo-modal">{children}</div>
   </dialog>

@@ -1,9 +1,19 @@
 import { banco, tabela } from './banco'
 import { criarRegistro } from './repositorio'
-import type { AtividadeDiaria, Feriado } from './modelos'
+import type { AtividadeDiaria, Configuracao, Feriado } from './modelos'
 import { dataMedida } from './medidas'
 import { validarDataAtividade } from './cardio'
 export function inicioSemana(data: string) { const d = new Date(`${data}T12:00:00`); d.setDate(d.getDate() - (d.getDay()+6)%7); return dataMedida(d) }
+// Única fonte da decisão: quando as metas de calorias não são separadas, a
+// configuração mantém meta_calorias_gastas_fds_feriado igual à de dia útil, e o
+// flag só existe a partir da versão que o introduziu — em dados antigos ele vem
+// undefined e a separação se deduz dos próprios valores. Cada tela que decidia
+// isso por conta própria divergia das outras: AtividadeHoje lia só o flag, então
+// num fim de semana de dados antigos mostrava a meta de dia útil enquanto
+// ConfigurarAtividade e salvarAtividade usavam a de fim de semana.
+export function metasCaloriasSeparadas(config: Pick<Configuracao, 'metas_calorias_separadas' | 'meta_calorias_gastas_util' | 'meta_calorias_gastas_fds_feriado'>) {
+  return config.metas_calorias_separadas ?? config.meta_calorias_gastas_util !== config.meta_calorias_gastas_fds_feriado
+}
 export function tipoDia(data: string, feriados: Feriado[], descansoManual = false) { const dia = new Date(`${data}T12:00:00`).getDay(); return descansoManual || dia === 0 || dia === 6 || feriados.some(f => !f.apagado_em && f.data === data) ? 'fds_feriado' as const : 'util' as const }
 export function descansoDoDia(data: string, feriados: Feriado[], escolhas?: Record<string, boolean>) {
   const escolha = escolhas?.[data]

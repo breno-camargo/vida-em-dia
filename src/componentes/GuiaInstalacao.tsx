@@ -6,7 +6,7 @@ export function GuiaInstalacao({ instalado }: { instalado: boolean }) {
   return <section className="painel instalar-guia">
     <h2>Instalar o aplicativo</h2>
     <p className="nota-resumo">{instalado ? 'Você já abriu o app instalado. A ajuda continua disponível para instalar em outro aparelho.' : 'Tenha o Vida em Dia na Tela de Início do celular.'}</p>
-    <div className="alternador-seletor" aria-label="Celular para instalação">
+    <div className="alternador-seletor" role="group" aria-label="Celular para instalação">
       <button type="button" aria-pressed={plataforma === 'iphone'} onClick={() => setPlataforma('iphone')}>iPhone</button>
       <button type="button" aria-pressed={plataforma === 'android'} onClick={() => setPlataforma('android')}>Android</button>
     </div>
