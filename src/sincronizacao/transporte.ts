@@ -16,6 +16,9 @@ export const transporteSupabase:Transporte={
   const {error}=await supabase.rpc('vida_em_dia_enviar',{tabela_nome:nome,registros:ativos})
   if(error?.code==='P0002')throw new EliminadoRemoto('Registro eliminado na conta.')
   if(error?.code==='23505')throw new ColisaoData('Há registros diferentes para a mesma data na conta. Sincronize para revisar os registros.')
+  // O gatilho recusar_futuro protege a conta de uma linha que ficaria inalterável
+  // para sempre; a causa é sempre o relógio deste aparelho, então diga isso.
+  if(error?.code==='22008')throw new Error('A data e a hora deste aparelho estão muito adiantadas. Corrija o relógio do aparelho e sincronize de novo.')
   if(error)throw new Error(error.code==='PGRST202'?'O banco ainda não foi configurado. Aplique a migração da etapa 8 no projeto correto.':'Não foi possível enviar os dados. Confira a conexão, a sessão e a configuração do Supabase.')
  },
  async baixar(nome,depois){

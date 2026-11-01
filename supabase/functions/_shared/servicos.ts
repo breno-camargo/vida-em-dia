@@ -24,8 +24,21 @@ export function servicos(url:string,anonKey:string,serviceKey:string,origem:stri
   async purgar(){const{error}=await admin.rpc('vida_em_dia_purgar');conferir(error)},
   async removerObjetos(){
    // Lote limitado por execução; removidos só saem da fila após sucesso da API.
-   const{data,error}=await admin.from('vida_em_dia_remocoes_storage').select('user_id,caminho').limit(100);conferir(error)
-   for(const r of data??[]){if(!r.caminho.startsWith(r.user_id+'/'))throw new Error('Caminho inválido.');const{error}=await admin.storage.from(bucket).remove([r.caminho]);conferir(error);const resultado=await admin.from('vida_em_dia_remocoes_storage').delete().eq('user_id',r.user_id).eq('caminho',r.caminho);conferir(resultado.error)}
+   // Ordem fixa para que o lote seja o mesmo a cada execução.
+   const{data,error}=await admin.from('vida_em_dia_remocoes_storage').select('user_id,caminho').order('user_id').order('caminho').limit(100);conferir(error)
+   // Uma falha em um caminho não interrompe o lote: antes, o primeiro objeto que
+   // não saísse travava a fila inteira para sempre, porque toda execução parava
+   // nele e os demais nunca eram tentados. O erro é relançado no fim, então a
+   // resposta continua sendo "purga parcial".
+   let falhou=false
+   for(const r of data??[]){
+    if(!r.caminho.startsWith(r.user_id+'/'))throw new Error('Caminho inválido.')
+    const{error}=await admin.storage.from(bucket).remove([r.caminho])
+    if(error){falhou=true;continue}
+    const resultado=await admin.from('vida_em_dia_remocoes_storage').delete().eq('user_id',r.user_id).eq('caminho',r.caminho)
+    if(resultado.error)falhou=true
+   }
+   if(falhou)throw new Error('Operação remota incompleta.')
   },
  }
 }

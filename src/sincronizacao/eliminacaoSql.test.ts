@@ -3,6 +3,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import base from '../../supabase/migrations/202610140001_conta_sincronizacao.sql?raw'
 import sql from '../../supabase/migrations/202610210001_eliminacao.sql?raw'
+import correcoes from '../../supabase/migrations/202611010001_correcoes_auditoria.sql?raw'
 import verificacao from '../../supabase/verificacao/checagem_seguranca.sql?raw'
 import { RETENCAO_REMOVIDOS_DIAS } from '../dados/retencao'
 import { abrirIdentidade, banco, tabela } from '../dados/banco'
@@ -18,7 +19,7 @@ beforeAll(async()=>{
  grant usage on schema public,auth,storage to anon,authenticated,service_role;grant execute on function auth.uid() to anon,authenticated,service_role;
  create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
  create table storage.objects(id text,bucket_id text,name text);create function storage.foldername(text) returns text[] language sql immutable as $$select string_to_array($1,'/')$$;`)
- await pg.exec(base);await pg.exec(sql)
+ await pg.exec(base);await pg.exec(sql);await pg.exec(correcoes)
  await pg.exec('grant all on all tables in schema public to service_role')
 },30000)
 afterAll(()=>pg.close())
@@ -71,7 +72,11 @@ test('backup antigo em banco limpo + sync real com Postgres simulado termina eli
  const backup=await exportarBackup()
  await pg.query('select public.vida_em_dia_eliminar($1,$2)',['fichas','restaurado'])
  await banco.delete();await banco.open();await importarBackup(backup,'substituir');await vincular(a)
- await tabela('fichas').update('restaurado',{atualizado_em:'2999-01-01T00:00:00Z'})
+ // Uma hora à frente basta para a edição local ser a mais nova, que é o que este
+ // teste exige. O ano 2999 que havia aqui agora é recusado pelo gatilho
+ // recusar_futuro antes de chegar ao bloqueio de eliminado, e isso está correto:
+ // relógio absurdo é um problema anterior ao do registro já eliminado.
+ await tabela('fichas').update('restaurado',{atualizado_em:new Date(Date.now()+3600000).toISOString()})
  let ocultarUmaVez=true,rejeitados=0
  const transporte:Transporte={
   async baixar(nome,depois){const rows=(await pg.query<Remoto>(`select * from public.${nome} where id>$1 order by id limit 200`,[depois])).rows;if(nome==='fichas'&&ocultarUmaVez){ocultarUmaVez=false;return rows.filter(r=>r.id!=='restaurado')}return rows},
@@ -101,4 +106,43 @@ test('checagem de segurança só usa SELECT e detecta RLS/política/privilégio 
   expect((await pg.query<{policyname:string;para_public:boolean;using_true:boolean}>(consultas[3])).rows.some(r=>r.policyname==='fixture_aberta'&&r.para_public&&r.using_true)).toBe(true)
   expect((await pg.query<{tabela:string;papel:string;revisar_exclusao_cliente:boolean}>(consultas[4])).rows.some(r=>r.tabela==='fichas'&&r.papel==='authenticated'&&r.revisar_exclusao_cliente)).toBe(true)
  }finally{await pg.exec('drop policy fixture_aberta on public.fichas;alter table public.fichas enable row level security;revoke delete,truncate on public.fichas from authenticated;')}
+})
+
+// --- Regressão: correções de backend da auditoria (dados sintéticos, PGlite) ---
+test('o perfil não pode ser eliminado por nenhuma das duas vias do servidor',async()=>{
+ await entrar(a)
+ const agora=new Date().toISOString()
+ await pg.query('select public.vida_em_dia_enviar($1,$2::jsonb)',['configuracoes',JSON.stringify([{id:'principal',user_id:a,criado_em:agora,atualizado_em:agora,apagado_em:null,dados:{id:'principal',user_id:a,chave:'principal',tema:'escuro'}}])])
+ // Via 1: a RPC de eliminação aceitava 'configuracoes'.
+ await expect(pg.query('select public.vida_em_dia_eliminar($1,$2)',['configuracoes','principal'])).rejects.toThrow('Perfil nao pode ser eliminado')
+ // Via 2: a purga de retenção eliminava o perfil junto com o resto.
+ const antigo=new Date(Date.now()-(RETENCAO_REMOVIDOS_DIAS+5)*86400000).toISOString()
+ await pg.exec('reset role')
+ await pg.query('update public.configuracoes set apagado_em=$1 where id=$2',[antigo,'principal'])
+ await pg.exec("set role service_role");await pg.query('select public.vida_em_dia_purgar()')
+ const perfil=(await pg.query<{eliminado_em:unknown}>('select eliminado_em from public.configuracoes')).rows[0]
+ expect(perfil.eliminado_em).toBeNull()
+ // O resto continua sendo purgado normalmente.
+ await pg.exec('reset role');await pg.exec("set role authenticated");await entrar(a)
+ await pg.query('select public.vida_em_dia_enviar($1,$2::jsonb)',['fichas',JSON.stringify([{id:'purgavel',user_id:a,criado_em:antigo,atualizado_em:antigo,apagado_em:antigo,dados:{id:'purgavel',user_id:a,nome:'Removida'}}])])
+ await pg.exec('reset role');await pg.exec("set role service_role");await pg.query('select public.vida_em_dia_purgar()')
+ expect((await pg.query<{eliminado_em:unknown}>("select eliminado_em from public.fichas where id='purgavel'")).rows[0].eliminado_em).toBeTruthy()
+})
+test('o servidor recusa data futura implausível, inclusive pela API direta',async()=>{
+ await entrar(a)
+ const futuro=new Date(Date.now()+3*86400000).toISOString(),agora=new Date().toISOString()
+ const linha=(atualizado:string)=>JSON.stringify([{id:'relogio',user_id:a,criado_em:agora,atualizado_em:atualizado,apagado_em:null,dados:{id:'relogio',user_id:a,nome:'Do aparelho adiantado'}}])
+ // Sem a recusa, esta linha ficaria inalterável para sempre: o upsert é LWW
+ // estrito, então toda escrita posterior seria descartada SEM ERRO.
+ await expect(pg.query('select public.vida_em_dia_enviar($1,$2::jsonb)',['fichas',linha(futuro)])).rejects.toThrow('Data futura implausivel')
+ // O gatilho fica na tabela porque authenticated tem insert/update direto.
+ await expect(pg.query('insert into public.fichas(id,user_id,criado_em,atualizado_em,apagado_em,dados) values($1,$2,$3,$4,null,$5)',['direto',a,agora,futuro,JSON.stringify({id:'direto',user_id:a})])).rejects.toThrow('Data futura implausivel')
+ // Uma hora de folga continua passando: é desvio de relógio, não data absurda.
+ await pg.query('select public.vida_em_dia_enviar($1,$2::jsonb)',['fichas',linha(new Date(Date.now()+3600000).toISOString())])
+ expect((await pg.query("select id from public.fichas where id='relogio'")).rows).toHaveLength(1)
+})
+test('a tolerância do servidor é a mesma do cliente',async()=>{
+ const ms=(await pg.query<{ms:number}>('select extract(epoch from public.vida_em_dia_tolerancia_relogio())*1000 as ms')).rows[0].ms
+ const fonte=await import('./motor.ts?raw').then(m=>m.default as string)
+ expect(Number(/TOLERANCIA_RELOGIO_MS=(\d+)/.exec(fonte)![1])).toBe(Number(ms))
 })

@@ -87,6 +87,7 @@ export async function contarPendencias(usuario:string){return pendencias.where('
 export async function listarConflitos(usuario:string){return conflitos.where('usuario').equals(usuario).toArray()}
 // Tolerância de relógio entre aparelhos. Acima dela, a data remota não é tratada
 // como mais recente, porque indica relógio errado e não uma edição posterior.
+// Paridade obrigatória com vida_em_dia_tolerancia_relogio() na migração SQL.
 const TOLERANCIA_RELOGIO_MS=86400000
 export class ColisaoData extends Error {}
 export class EliminadoRemoto extends Error {}
