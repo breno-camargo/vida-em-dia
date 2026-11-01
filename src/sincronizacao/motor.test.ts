@@ -187,3 +187,80 @@ test('historico com 1000 refeicoes retoma lote interrompido e baixa paginas sem 
  expect(n.chamadas.length).toBe(antes)
  expect(await tabela('refeicoes_dia').count()).toBe(1000)
 },90000)
+
+// --- Regressão: defeitos do motor encontrados na auditoria (dados sintéticos) ---
+test('ignore tombstone de perfil da conta em vez de criar linha fantasma',async()=>{
+ const n=nuvem()
+ await vincular(usuario);await executarSync(usuario,n.transporte)
+ const perfil=(await tabela('configuracoes').toArray())[0]
+ // A purga do servidor eliminava o perfil e devolvia um tombstone id:'principal'.
+ n.tabelas.configuracoes.set('principal',{id:'principal',user_id:usuario,criado_em:'2026-10-20T00:00:00.000Z',atualizado_em:'2026-10-20T00:00:00.000Z',apagado_em:'2026-10-20T00:00:00.000Z',eliminado_em:'2026-10-20T00:00:00.000Z',dados:{id:'principal',user_id:usuario,apagado_em:'2026-10-20T00:00:00.000Z',eliminado_em:'2026-10-20T00:00:00.000Z',atualizado_em:'2026-10-20T00:00:00.000Z'}})
+ await executarSync(usuario,n.transporte)
+ // Antes, a linha fantasma entrava aqui e o ciclo seguinte lançava erro para sempre.
+ expect(await tabela('configuracoes').count()).toBe(1)
+ expect((await tabela('configuracoes').toArray())[0].id).toBe(perfil.id)
+ await executarSync(usuario,n.transporte)
+ expect((await tabela('configuracoes').where('chave').equals('principal').first())?.id).toBe(perfil.id)
+})
+test('aceite troca de datas entre dois registros no mesmo lote',async()=>{
+ const n=nuvem()
+ const um={...criarRegistro(usuario),id:'medida-um',data:'2026-05-01',peso:80,atualizado_em:'2026-05-01T10:00:00.000Z'}
+ const dois={...criarRegistro(usuario),id:'medida-dois',data:'2026-05-02',peso:81,atualizado_em:'2026-05-01T10:00:00.000Z'}
+ await tabela('medidas_corporais').bulkAdd([um,dois]);await vincular(usuario)
+ await executarSync(usuario,n.transporte)
+ // Outro aparelho trocou as datas dos dois registros: o estado final é coerente,
+ // mas qualquer ordem de aplicação passa por um instante com a data repetida.
+ for(const [id,data] of [['medida-um','2026-05-02'],['medida-dois','2026-05-01']] as const){
+  const atual=n.tabelas.medidas_corporais.get(id)!
+  n.tabelas.medidas_corporais.set(id,{...atual,atualizado_em:'2026-05-03T10:00:00.000Z',dados:{...atual.dados,data,atualizado_em:'2026-05-03T10:00:00.000Z'}})
+ }
+ await executarSync(usuario,n.transporte)
+ expect((await tabela('medidas_corporais').get('medida-um'))?.data).toBe('2026-05-02')
+ expect((await tabela('medidas_corporais').get('medida-dois'))?.data).toBe('2026-05-01')
+})
+test('recuse data remota muito no futuro em vez de apagar a edição local',async()=>{
+ const n=nuvem()
+ await tabela('fichas').add(ficha('Nome local','2026-10-14T12:00:00.000Z'));await vincular(usuario)
+ await executarSync(usuario,n.transporte)
+ // Aparelho de relógio adiantado: o upsert do servidor é LWW estrito, então esta
+ // linha ficaria inalterável e ainda destruiria o conteúdo local ao ser recebida.
+ const atual=n.tabelas.fichas.get('ficha-a')!
+ const futuro='2999-01-01T00:00:00.000Z'
+ n.tabelas.fichas.set('ficha-a',{...atual,atualizado_em:futuro,dados:{...atual.dados,nome:'Veio do relógio errado',atualizado_em:futuro}})
+ await executarSync(usuario,n.transporte)
+ expect((await tabela('fichas').get('ficha-a'))?.nome).toBe('Nome local')
+ // Uma edição posterior do usuário também sobrevive, e fica pendente e visível em
+ // vez de desaparecer: o servidor recusa o envio enquanto a data absurda estiver lá.
+ await tabela('fichas').update('ficha-a',{nome:'Editado no aparelho',atualizado_em:'2026-10-20T12:00:00.000Z'})
+ await executarSync(usuario,n.transporte)
+ expect((await tabela('fichas').get('ficha-a'))?.nome).toBe('Editado no aparelho')
+ expect(await contarPendencias(usuario)).toBeGreaterThan(0)
+})
+test('não dê recibo de envio que o servidor descartou em silêncio',async()=>{
+ const n=nuvem()
+ // Servidor que responde sem erro e não grava nada: é o que o upsert da migração faz
+ // quando o atualizado_em enviado não é maior que o guardado. O recibo antecipado
+ // dava a alteração como enviada e a pendência era apagada; nada mais a recriava,
+ // porque o download seguinte não traz a linha para corrigir o recibo.
+ const mudo:Transporte={async enviar(){},baixar:n.transporte.baixar}
+ await tabela('fichas').add(ficha('Só no aparelho','2026-10-14T12:00:00.000Z'));await vincular(usuario)
+ await executarSync(usuario,mudo)
+ expect(n.tabelas.fichas.size).toBe(0)
+ const chave=`${usuario}/fichas/ficha-a`
+ expect(await filaBanco.table('recibos').get(chave)).toBeUndefined()
+ expect(await filaBanco.table('pendencias').get(chave)).toBeTruthy()
+})
+const servidorTravado:Transporte={
+ async enviar(){},
+ // Servidor defeituoso que devolve sempre a mesma página cheia, sem avançar o id.
+ async baixar(n){return n==='fichas'?Array.from({length:200},(_,i)=>remoto(ficha(`Ficha ${i}`,'2026-10-14T12:00:00Z'))):[]},
+}
+test('pare a paginação que não avança em vez de girar para sempre',async()=>{
+ await vincular(usuario)
+ await expect(executarSync(usuario,servidorTravado)).rejects.toThrow('Página de sincronização inválida.')
+},20000)
+test('pare também a paginação do primeiro login',async()=>{
+ // prepararPrimeiroLogin só baixa em aparelho intocado e ainda sem vínculo.
+ await iniciarBiblioteca()
+ await expect(prepararPrimeiroLogin(usuario,servidorTravado)).rejects.toThrow('Página de sincronização inválida.')
+},20000)

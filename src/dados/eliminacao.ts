@@ -7,7 +7,11 @@ const dependencias:Record<string,[string,string][]>={fichas:[['ficha_exercicios'
 // Deve ser chamada sob o lock e uma transação que inclua todas as tabelas.
 export async function eliminarNaTransacao(nome:string,id:string,quando=new Date().toISOString()) {
  const dono=identidadeAtual(),t=banco.table(nome),r=await t.get(id)
- if(!r||r.user_id!==dono)return
+ // user_id nulo é uma linha criada neste aparelho antes do vínculo e é adotada pelo
+ // resto do código (motor e backup só recusam dono DIFERENTE). Exigir igualdade
+ // fazia "eliminar definitivamente" não fazer nada, em silêncio, e deixava essas
+ // linhas fora da purga de retenção para sempre.
+ if(!r||(r.user_id&&r.user_id!==dono))return
  if(nome==='configuracoes')throw new Error('Para eliminar seu perfil, use Excluir conta ou apagar dados deste aparelho.')
  for(const[filha,campo]of dependencias[nome]??[])for(const filho of await banco.table(filha).filter(r=>r[campo]===id).toArray())await eliminarNaTransacao(filha,filho.id,quando)
  if(eliminado(r))return
@@ -29,7 +33,7 @@ export async function eliminarRegistro(nome:string,id:string,confirmado:boolean)
 export async function purgarRemovidos(agora=Date.now()) {
  return comExclusaoSync(()=>banco.transaction('rw',banco.tables,async()=>{
   for(const t of tabelasDados().filter(t=>t.name!=='configuracoes'))for(const r of await t.toArray()){
-   if(r.user_id===identidadeAtual()&&!eliminado(r)&&r.apagado_em&&Date.parse(r.apagado_em)<=agora-RETENCAO_REMOVIDOS_DIAS*86400000)await eliminarNaTransacao(t.name,r.id,new Date(agora).toISOString())
+   if((!r.user_id||r.user_id===identidadeAtual())&&!eliminado(r)&&r.apagado_em&&Date.parse(r.apagado_em)<=agora-RETENCAO_REMOVIDOS_DIAS*86400000)await eliminarNaTransacao(t.name,r.id,new Date(agora).toISOString())
   }
  }))
 }

@@ -6,6 +6,7 @@ import type { LinhaBackup } from '../dados/backup'
 import { importarBackup } from '../dados/backup'
 import { nomesBibliotecaInicial } from '../dados/biblioteca'
 import { eliminado, tombstone } from '../dados/retencao'
+import { ehTabelaUnicaPorData } from '../dados/modelos'
 import { eliminarNaTransacao } from '../dados/eliminacao'
 
 export const nomesSync = ['exercicios','fichas','ficha_exercicios','treinos','treino_exercicios','series_treino','cardio_sessoes','medidas_corporais','atividade_diaria','feriados','refeicoes_dia','alimentos_favoritos','combos_refeicao','agua_dia','consumo_diario_meta','configuracoes'] as const
@@ -28,13 +29,10 @@ export async function prepararPrimeiroLogin(usuario:string,transporte:Transporte
   if(await vinculoLocal())return
   if(!await aparelhoSemRegistros())return
   const dados:Record<string,LinhaBackup[]>={fotos:[]}
-  for(const nome of nomesSync){
-    dados[nome]=[];let depois=''
-    for(;;){const lote=await transporte.baixar(nome,depois);if(!lote.length)break
-      for(const r of lote){if(r.user_id!==usuario||r.dados.user_id!==usuario||r.dados.id!==r.id)throw new Error('Resposta de sincronização inválida.');dados[nome].push({...r.dados})}
-      depois=lote.at(-1)!.id;if(lote.length<200)break
-    }
-  }
+  // baixarTabela concentra a validação e a trava de progresso da paginação: sem
+  // ela, um servidor que repetisse a mesma página prendia o primeiro login num
+  // laço infinito, acumulando memória até o app travar.
+  for(const nome of nomesSync)dados[nome]=(await baixarTabela(usuario,nome,transporte)).map(r=>({...r.dados}))
   // Só substitui o catálogo padrão intocado quando a conta já tem configuração.
   if(!dados.configuracoes.length)return
   const c=dados.configuracoes[0]
@@ -87,7 +85,9 @@ async function prepararFilaInterna(usuario:string){
 }
 export async function contarPendencias(usuario:string){return pendencias.where('usuario').equals(usuario).count()}
 export async function listarConflitos(usuario:string){return conflitos.where('usuario').equals(usuario).toArray()}
-const tabelasPorData:readonly NomeSync[]=['medidas_corporais','atividade_diaria','agua_dia','consumo_diario_meta']
+// Tolerância de relógio entre aparelhos. Acima dela, a data remota não é tratada
+// como mais recente, porque indica relógio errado e não uma edição posterior.
+const TOLERANCIA_RELOGIO_MS=86400000
 export class ColisaoData extends Error {}
 export class EliminadoRemoto extends Error {}
 export class RevisaoPendente extends Error {
@@ -146,7 +146,7 @@ export async function resolverConflito(usuario:string,chave:string,escolha:'loca
     if(await pausaRestauracao())throw new Error(mensagemPausa)
     if(escolha!=='local'&&escolha!=='remoto')throw new Error('Escolha qual registro manter.')
     const conflito=await conflitos.get(chave)
-    if(!conflito||conflito.usuario!==usuario||!tabelasPorData.includes(conflito.tabela))throw new Error('Atualize a revisão dos registros antes de continuar.')
+    if(!conflito||conflito.usuario!==usuario||!ehTabelaUnicaPorData(conflito.tabela))throw new Error('Atualize a revisão dos registros antes de continuar.')
     if(visao&&assinatura(visao)!==assinatura(conflito))throw new Error('A revisão mudou. Compare os valores novamente antes de escolher.')
     const {tabela:nome,local:anterior,remoto:previsto}=conflito
     const remoto=(await baixarTabela(usuario,nome,transporte)).find(r=>r.id===previsto.id)
@@ -162,7 +162,10 @@ export async function resolverConflito(usuario:string,chave:string,escolha:'loca
       await t.put({...recusado,id:local.id,user_id:usuario,criado_em:local.criado_em,apagado_em:agora,atualizado_em:agora})
       const escolhido=escolha==='local'?local:remoto.dados
       await t.put({...escolhido,id:remoto.id,user_id:usuario,criado_em:remoto.criado_em,atualizado_em:agora,apagado_em:null})
-      if(nome==='medidas_corporais'&&escolha==='local')await banco.table('fotos').where('medida_id').equals(local.id).modify({medida_id:remoto.id,atualizado_em:agora})
+      // O registro que sobrevive é sempre o de remoto.id — o outro id recebe o
+      // tombstone. Mover as fotos só na escolha 'local' deixava elas apontando para
+      // uma medida removida quando o usuário escolhia a versão da conta.
+      if(nome==='medidas_corporais')await banco.table('fotos').where('medida_id').equals(local.id).modify({medida_id:remoto.id,atualizado_em:agora})
     })
     await conflitos.delete(chave)
     await prepararFilaInterna(usuario)
@@ -171,19 +174,25 @@ export async function resolverConflito(usuario:string,chave:string,escolha:'loca
 async function receber(usuario:string,nome:NomeSync,linhas:Remoto[]){
   // Um lote é aplicado inteiro; conflito por data deixa os dados locais intactos.
   await banco.transaction('rw',banco.tables,async()=>{
-    const t=banco.table(nome)
+    const t=banco.table(nome),datasTocadas=new Set<string>()
     for(const remoto of linhas){
       if(remoto.user_id!==usuario||remoto.dados.id!==remoto.id||remoto.dados.user_id!==usuario||!Number.isFinite(Date.parse(remoto.atualizado_em)))throw new Error('Resposta de sincronização inválida.')
-      let local=await t.get(remoto.id)
+      // O perfil é procurado pela chave, não pelo id: o id remoto é sempre
+      // 'principal' e o local é um uuid, então t.get nunca o encontrava.
+      const local=nome==='configuracoes'?await t.where('chave').equals('principal').first():await t.get(remoto.id)
       if(eliminado(remoto.dados)){
+        // Um tombstone de perfil vindo da conta não pode ser aplicado: eliminá-lo é
+        // recusado por eliminarNaTransacao e gravá-lo criava uma linha id:'principal'
+        // sem chave, que no ciclo seguinte era encontrada e fazia a sincronização
+        // lançar erro para sempre. Ignorar aqui deixa o perfil local ser reenviado.
+        if(nome==='configuracoes')continue
         if(local)await eliminarNaTransacao(nome,local.id,remoto.dados.eliminado_em)
-        else if(!local)await t.put(remoto.dados)
+        else await t.put(remoto.dados)
         continue
       }
       if(eliminado(local))continue
       let r:LinhaBackup={...remoto.dados,criado_em:new Date(remoto.criado_em).toISOString(),atualizado_em:new Date(remoto.atualizado_em).toISOString(),apagado_em:remoto.apagado_em?new Date(remoto.apagado_em).toISOString():null}
       if(nome==='configuracoes'){
-        local=await t.where('chave').equals('principal').first()
         if(local){
           // Ausência em um aparelho antigo/novo não é uma instrução de apagar o perfil.
           // Valores preenchidos concorrentes continuam seguindo a versão mais recente.
@@ -219,13 +228,22 @@ async function receber(usuario:string,nome:NomeSync,linhas:Remoto[]){
         // configuração a cada sincronização.
         r={...r,user_id:usuario,id:local?.id??novoUuid(),apagado_em:null,sync_automatico:local?.sync_automatico??false,ultimo_backup:local?.ultimo_backup,ultima_sincronizacao:local?.ultima_sincronizacao}
       }
+      // A migração só aceita atualizado_em maior que o guardado (LWW estrito), então
+      // uma linha gravada por um aparelho de relógio adiantado fica inalterável para
+      // sempre e as escritas dos outros são descartadas sem erro. Aceitá-la aqui
+      // ainda destruía a versão local; preservar o local mantém a linha pendente e
+      // visível. O caso só se encerra com a recusa de datas futuras no servidor.
+      if(local&&Date.parse(r.atualizado_em)>Date.now()+TOLERANCIA_RELOGIO_MS)continue
       if(!local||Date.parse(r.atualizado_em)>=Date.parse(local.atualizado_em)){
-        if(['medidas_corporais','atividade_diaria','agua_dia','consumo_diario_meta'].includes(nome)&&!r.apagado_em){
-          const conflito=await t.where('data').equals(String(r.data)).filter(l=>!l.apagado_em&&l.id!==r.id).first()
-          if(conflito)throw new Error(`Há dois registros diferentes em ${String(r.data)} (${nome}). Faça um backup e revise a data antes de sincronizar novamente.`)
-        }
+        if(ehTabelaUnicaPorData(nome)&&!r.apagado_em)datasTocadas.add(String(r.data))
         await t.put(r)
       } else if(!local.user_id)await t.update(local.id,{user_id:usuario})
+    }
+    // A conferência fica no fim do lote. Dentro do laço, uma troca legítima de datas
+    // entre dois registros falhava conforme a ordem de chegada — e nenhuma ordem
+    // passava —, abortando o lote e travando a sincronização dessa tabela.
+    for(const data of datasTocadas){
+      if(await t.where('data').equals(data).filter(l=>!l.apagado_em).count()>1)throw new Error(`Há dois registros diferentes em ${data} (${nome}). Faça um backup e revise a data antes de sincronizar novamente.`)
     }
   })
   // Recibo só quando o conteúdo local coincide com o remoto confirmado.
@@ -243,7 +261,7 @@ export async function executarSync(usuario:string,transporte:Transporte){
     const eliminados=leitura.filter(r=>eliminado(r.dados))
     if(eliminados.length){await receber(usuario,nome,eliminados);await prepararFilaInterna(usuario)}
     if(nome==='configuracoes'&&leitura.length&&!eliminados.length){await receber(usuario,nome,leitura);await prepararFilaInterna(usuario)}
-    if(tabelasPorData.includes(nome)&&await conferirDatas(usuario,nome,transporte,leitura))continue
+    if(ehTabelaUnicaPorData(nome)&&await conferirDatas(usuario,nome,transporte,leitura))continue
     const fila=await pendencias.where('usuario').equals(usuario).filter(p=>p.tabela===nome).toArray()
     // Exclusões liberam a data antes da gravação do registro escolhido.
     fila.sort((a,b)=>Number(!!b.registro.apagado_em)-Number(!!a.registro.apagado_em))
@@ -263,25 +281,24 @@ export async function executarSync(usuario:string,transporte:Transporte){
           if(restantes.length)await transporte.enviar(nome,restantes)
         }else{
         // Outro aparelho pode criar a data depois da nossa conferência inicial.
-        if(e instanceof ColisaoData&&tabelasPorData.includes(nome)&&await conferirDatas(usuario,nome,transporte)){colisao=true;break}
+        if(e instanceof ColisaoData&&ehTabelaUnicaPorData(nome)&&await conferirDatas(usuario,nome,transporte)){colisao=true;break}
         throw e
         }
       }
-      // Mesmo se o processo fechar aqui, reenviar o lote é seguro (LWW no servidor).
-      for(const p of lote){await recibos.put({chave:p.chave,assinatura:p.assinatura});await pendencias.delete(p.chave)}
+      // O recibo não pode sair do que foi enviado: o upsert da migração descarta em
+      // silêncio a escrita cujo atualizado_em não é maior que o guardado, e o recibo
+      // antecipado apagava a pendência como se tivesse chegado — a alteração do
+      // usuário desaparecia sem aviso. Quem grava o recibo é receber(), a partir da
+      // versão confirmada pelo servidor. Reenviar o lote é seguro (LWW no servidor).
+      for(const p of lote)await pendencias.delete(p.chave)
     }
     if(colisao)continue
     // Sem envio, a leitura validada já representa a consulta deste ciclo.
     // Após envio, consultar novamente para receber a versão confirmada pelo servidor.
     if(!fila.length){await receber(usuario,nome,leitura);continue}
-    let depois=''
-    for(;;){
-      const lote=await transporte.baixar(nome,depois)
-      if(!lote.length)break
-      await receber(usuario,nome,lote)
-      depois=lote[lote.length-1].id
-      if(lote.length<200)break
-    }
+    // Mesma trava de progresso do resto do ciclo: este laço paginava sem conferir se
+    // a página avançava, então um servidor que repetisse a última página o prendia.
+    await receber(usuario,nome,await baixarTabela(usuario,nome,transporte))
   }
   await prepararFilaInterna(usuario)
   if((await listarConflitos(usuario)).length)throw new RevisaoPendente()

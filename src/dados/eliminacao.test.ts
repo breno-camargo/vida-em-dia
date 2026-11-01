@@ -76,3 +76,28 @@ test('segundo aparelho e banco limpo restaurado descartam edição offline diant
  expect(Object.keys(marcador)).toHaveLength(4)
  expect(nomesSync).not.toContain('remocoes_storage')
 })
+
+// --- Regressão: linha sem dono ficava fora da eliminação (dados sintéticos) ---
+test('elimine registro criado antes do vínculo, com user_id nulo',async()=>{
+ // criarRegistro(null) é o que acontece com o que o usuário cria antes de entrar na
+ // conta; o resto do código adota essas linhas e só recusa dono DIFERENTE.
+ const semDono={...criarRegistro(null),id:'ficha-sem-dono',nome:'Criada antes do vínculo',ordem:1}
+ await tabela('fichas').put(semDono)
+ await eliminarRegistro('fichas','ficha-sem-dono',true)
+ const depois=await tabela('fichas').get('ficha-sem-dono')
+ // Antes, a chamada retornava em silêncio e a ficha continuava inteira.
+ expect(depois?.eliminado_em).toBeTruthy()
+ expect(depois?.nome).toBeUndefined()
+})
+test('purgue registro sem dono depois da retenção',async()=>{
+ const agora=Date.parse('2026-11-01T00:00:00.000Z')
+ await tabela('fichas').put({...criarRegistro(null),id:'antiga-sem-dono',nome:'Removida há muito',ordem:1,apagado_em:new Date(agora-40*86400000).toISOString()})
+ await purgarRemovidos(agora)
+ expect((await tabela('fichas').get('antiga-sem-dono'))?.eliminado_em).toBeTruthy()
+})
+test('continue recusando registro de outro dono',async()=>{
+ const outro='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+ await tabela('fichas').put({...criarRegistro(outro),id:'ficha-de-outro',nome:'De outra conta',ordem:1})
+ await eliminarRegistro('fichas','ficha-de-outro',true)
+ expect((await tabela('fichas').get('ficha-de-outro'))?.nome).toBe('De outra conta')
+})
