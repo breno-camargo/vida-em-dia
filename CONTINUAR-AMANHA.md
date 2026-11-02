@@ -1,8 +1,8 @@
 ## 01/11/2026 — rodada de correções de auditoria (branch `correcoes/auditoria-20261101`)
 
-Cinco etapas, sem push, sem merge em main, sem SQL remoto, só dados sintéticos.
+Seis etapas, sem push, sem merge em main, sem SQL remoto, só dados sintéticos.
 Nenhuma conta ou backup real do usuário foi usado. Validação final: typecheck 0,
-lint 0, **462 testes em 82 arquivos**, build 0.
+lint 0, **493 testes em 84 arquivos**, build 0.
 
 - **Etapa 1** `3682f7d` `522741d` `ba4bdc1` — dados do cliente, sincronização e backup.
 - **Etapa 2** `d5c2d2c` — migração SQL nova (`202611010001_correcoes_auditoria.sql`,
@@ -15,25 +15,45 @@ lint 0, **462 testes em 82 arquivos**, build 0.
 - **Etapa 4** `9a60081` — lógica de domínio. Inclui as duas perdas permanentes de
   dados: a cascata de eliminação levava histórico ativo, e importar o legado
   substituía o perfil inteiro. Ver a mensagem do commit.
-- **Etapa 5** — configuração, CSP, documentação e saída de `revisao/` da árvore.
+- **Etapa 5** `0c21b8b` — configuração, CSP, documentação e saída de `revisao/` da árvore.
+- **Etapa 6** `75038a0` `80a24b0` `e430675` `193879e` — a lista que estava pendente
+  abaixo, fechada no mesmo dia. Ver as mensagens dos commits.
 
-### Pendente de decisão do usuário, deliberadamente não alterado
+### Pendências de código desta auditoria: fechadas na Etapa 6
 
-- `treinos.ts` ignora `ex.peso_barra` na primeira execução, mas
-  `EditorExercicio.tsx` promete "o app soma os dois lados e o peso da barra", e
-  `treinos.test.ts` fixa o comportamento atual. Honrar o cadastro ou retirar o
-  campo e corrigir o texto — as duas saídas mexem no teste.
-- Natação: `comprimentos_piscina × piscina_metros` nunca vira distância.
-- `meta_treinos_semana` é declarada, validada e nunca lida por nenhuma tela.
-- `SerieTreino.recorde` é gravado e nunca lido, e não é recalculado quando a série
-  concluída é editada depois.
-- Exclusão de conta interrompida deixa `vida_em_dia_exclusao_conta` marcada e a
-  política `conta_ativa` bloqueia o acesso para sempre, sem recuperação a não ser
-  pela cascata de `auth.users`.
-- Desempenho conhecido, sem correção: `Evolucao.tsx` e `Cardio.tsx` são O(n²) por
-  sessão, e `purgarRemovidos` faz `toArray()` de toda tabela (inclusive blobs de
-  foto) numa transação `rw` no caminho crítico de `abrirIdentidade`.
-- Retenção usa o relógio do aparelho, sem âncora no servidor.
+Cada item foi corrigido com teste de regressão cuja não-vacuidade foi provada
+neutralizando a correção e registrando a falha exata.
+
+- Barra do cadastro honrada na primeira execução, sem inventar carga antes de
+  digitar. `Exercicio.peso_barra` era escrito pela interface e lido por ninguém.
+- `SerieTreino.recorde` recalculado quando a série concluída é editada; a gravação
+  da série saiu da tela para `salvarSerieDoTreino`, na camada de dados.
+- Natação por piscina passa a derivar `distancia_km`, com precedência da distância
+  informada à mão.
+- `meta_treinos_semana` editável nas metas e com progresso da semana em Evolução.
+- `vida_em_dia_cancelar_exclusao` na migração `202611010002` (**não aplicada
+  remotamente**), só `service_role`, cancelando por padrão apenas a etapa em que
+  nada foi destruído. Procedimento em `supabase/CONFIGURAR.md`.
+- Desempenho: Evolução saiu de 3,3 s para 2,5 ms com 300 treinos de 12 séries;
+  Cardio e a busca deixaram de ser quadráticos; `purgarRemovidos` usa o índice
+  `apagado_em` e não abre transação de escrita quando nada venceu.
+- Retenção continua sem âncora de servidor — não há hora certa offline —, mas o
+  relógio efetivo da purga agora é o da abertura anterior e a marca avança no
+  máximo uma janela por abertura. Um salto de relógio não vale na abertura em que
+  aparece. **Limitação registrada:** um relógio adiantado que persista por várias
+  aberturas ainda alcança as remoções recentes.
+- Também fechados: aviso de total parcial de nutrientes, `fibra_g` deixando de
+  colapsar em 0, colisão de data única abortando a importação legada inteira,
+  backup de versão anterior recusado por campos de perfil ausentes, ícone maskable
+  sem zona de segurança, e remoção do modelo de card `classico`, que não tinha
+  chamador de produção.
+- Decidido **não** alterar: `validarSerie` segue sem exigir o passo de 0,25 kg
+  (recusá-lo tornaria série vinda de importação legada impossível de editar, até
+  para corrigir a própria carga) e a recusa global de `importarBackup` a duas
+  linhas ativas na mesma data (intencional, com testes próprios). Restaurar um
+  **arquivo** de backup em modo mesclar depois de abrir a tela Comida ainda sofre
+  a mesma colisão por data: é a mesma classe de problema, por outra porta, e mudar
+  aquela semântica é decisão de produto.
 
 ### Pendente de operação, não de código
 
