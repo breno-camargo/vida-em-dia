@@ -10,7 +10,8 @@ export function textoTreino(treino: Treino, dados: DadosCard) {
   if (dados.cardio) return [formatarNomeFicha(treino.titulo ?? 'Cardio'), ...metricasAdesivo(treino, dados).map(m => `${m.rotulo}: ${m.valor}`), 'Vida em Dia'].join('\n')
   return [`${formatarNomeFicha(treino.titulo ?? 'Treino livre')} · ${new Date(`${treino.data}T12:00:00`).toLocaleDateString('pt-BR')}`,
     `${duracaoSessao(treino)} · ${dados.exercicios} ${dados.exercicios === 1 ? 'exercício' : 'exercícios'} · ${dados.series} séries`,
-    `Volume: ${dados.volume.toLocaleString('pt-BR')} kg`,
+    ...(dados.volume > 0 ? [`Volume: ${dados.volume.toLocaleString('pt-BR')} kg`] : []),
+    ...(dados.repeticoesCorporais ? [`Repetições: ${dados.repeticoesCorporais.toLocaleString('pt-BR')} reps`] : []),
     ...(dados.recordes ? [`${dados.recordes} ${dados.recordes === 1 ? 'novo recorde' : 'novos recordes'}`] : []),
     ...(dados.grupos.length ? [dados.grupos.join(' · ')] : []), 'Vida em Dia'].join('\n')
 }
@@ -37,7 +38,13 @@ export async function criarCardTreino(treino: Treino, dados: DadosCard, foto?: F
     ctx.strokeStyle = '#bcec8640'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(820, 535, 165, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.arc(820, 535, 125, 0, Math.PI * 2); ctx.stroke()
     texto('MAIS UM PASSO', 140, 560, 24, '#bcec86'); texto('Por você.', 140, 695, 100); texto('Pela sua evolução.', 140, 790, 64); texto('Treino concluído. Cada sessão conta.', 140, 920, 29, '#b8cdbb')
   }
-  const metricas = [['DURAÇÃO', duracaoSessao(treino)], ['VOLUME TOTAL', `${dados.volume.toLocaleString('pt-BR')} kg`], ['EXERCÍCIOS', String(dados.exercicios)], ['SÉRIES CONCLUÍDAS', String(dados.series)], ['NOVOS RECORDES', String(dados.recordes)], ['CALORIAS ESTIMADAS', treino.peso_corporal ? `${treino.calorias ?? 0} kcal` : '—']]
+  // Em treino de peso corporal o volume é 0 por definição, e "VOLUME TOTAL 0 kg"
+  // some com o esforço da sessão. A célula de destaque passa a mostrar as
+  // repetições, como já faz metricasAdesivo, mantendo a grade de seis métricas.
+  const esforco = dados.volume > 0 ? ['VOLUME TOTAL', `${dados.volume.toLocaleString('pt-BR')} kg`]
+    : dados.repeticoesCorporais ? ['REPETIÇÕES', `${dados.repeticoesCorporais.toLocaleString('pt-BR')} reps`]
+    : ['VOLUME TOTAL', '—']
+  const metricas = [['DURAÇÃO', duracaoSessao(treino)], esforco, ['EXERCÍCIOS', String(dados.exercicios)], ['SÉRIES CONCLUÍDAS', String(dados.series)], ['NOVOS RECORDES', String(dados.recordes)], ['CALORIAS ESTIMADAS', treino.peso_corporal ? `${treino.calorias ?? 0} kcal` : '—']]
   metricas.forEach(([rotulo, valor], i) => { const x = i % 2 ? 560 : 80; const y = 1060 + Math.floor(i / 2) * 185; ctx.fillStyle = '#ffffff06'; ctx.beginPath(); ctx.roundRect(x, y, 440, 165, 24); ctx.fill(); texto(rotulo, x + 28, y + 44, 21, '#9eafa3'); ctx.fillStyle = i < 2 ? '#bcec86' : '#edf4ee'; ctx.font = `600 ${i < 2 ? 66 : 52}px system-ui`; ctx.fillText(valor, x + 28, y + 122, 384) })
   const grupos = dados.grupos.join(' · ')
   const palavras = grupos.split(' '); let linha = ''; let y = 1700

@@ -51,6 +51,12 @@ export interface MedidaCorporal extends Registro {
 export interface AtividadeDiaria extends Registro {
   data: string; passos: number; calorias_gastas: number; tipo_dia: TipoDia
   meta_passos_aplicada: number; meta_calorias_gastas_aplicada: number
+  // O mesmo campo calorias_gastas significa "total do dia" no modo total_manual e
+  // "atividade extra" no modo soma. Sem guardar o modo vigente, trocar a opção
+  // reinterpretava todo o histórico de uma vez: um dia de 2500 kcal do relógio
+  // passava a somar treino e cardio por cima. Ausente em registro antigo, aí cai
+  // no modo da configuração, como era antes.
+  modo_calorias_gastas_aplicado?: 'soma' | 'total_manual'
 }
 export interface Feriado extends Registro { data: string; nome: string }
 export interface Nutrientes { kcal: number; proteina_g?: number; carbo_g?: number; gordura_g?: number; fibra_g?: number; sodio_mg?: number; acucares_g?: number }

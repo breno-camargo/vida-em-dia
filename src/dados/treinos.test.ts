@@ -345,3 +345,92 @@ test('maior carga desconsidera aquecimento, séries pendentes e séries apagadas
   await tabela('series_treino').update(series[1].id, { apagado_em: new Date().toISOString() })
   expect(await maiorCarga(ex.id)).toBe(0)
 })
+
+// --- Regressão: calorias do fechamento automático, aquecimento e modo de carga ---
+async function comPeso(peso = 80) { await tabela('medidas_corporais').put({ ...criarRegistro(), data: '2026-10-01', peso }) }
+async function recuarInicio(id: string, minutos: number) {
+  const t = (await tabela('treinos').get(id))!
+  await tabela('treinos').update(id, { inicio: new Date(Date.now() - minutos * 60000).toISOString() })
+  return t
+}
+// O fechamento automático acontece quando o usuário inicia outra ficha e escolhe
+// "Finalizar atual e iniciar outro": nenhuma tela mostra ou valida esse número.
+async function fecharAutomaticamente(primeira: string) {
+  const outra = { ...criarRegistro(), nome: 'B', ordem: 1 }
+  const ex = (await tabela('exercicios').toArray()).find(e => e.tipo === 'forca' && e.modo_carga !== 'peso_corporal')!
+  await salvarFicha(outra, [{ ...criarRegistro(), ficha_id: outra.id, exercicio_id: ex.id, ordem: 0, series_planejadas: 1, descanso_segundos: 90 }])
+  await iniciarTreino(outra.id, true)
+  return (await tabela('treinos').get(primeira))!
+}
+test('o treino aberto e abandonado não cobra o relógio sem nenhuma série concluída', async () => {
+  const { ficha } = await preparar()
+  await comPeso()
+  const id = await iniciarTreino(ficha.id)
+  await recuarInicio(id, 90)
+  // Antes: contava os EXERCÍCIOS de força montados pela ficha, não o esforço,
+  // e gravava caloriasMusculacao(80, 90) = 600 kcal no dia.
+  expect((await fecharAutomaticamente(id)).calorias).toBe(0)
+})
+test('o fechamento automático desconta o cardio do treino e limita a duração', async () => {
+  const { ficha } = await preparar()
+  await comPeso()
+  const id = await iniciarTreino(ficha.id)
+  const serie = (await tabela('series_treino').where('treino_id').equals(id).toArray())[0]
+  await concluirSerie(serie)
+  await tabela('cardio_sessoes').put({ ...criarRegistro(), treino_id: id, data: '2026-11-01', tipo: 'corrida', duracao_minutos: 20, observacao: '' })
+  await recuarInicio(id, 60)
+  // 60 min de relógio − 20 min de esteira = 40 min de musculação. Antes, 400.
+  expect((await fecharAutomaticamente(id)).calorias).toBe(267)
+})
+test('o treino esquecido um dia inteiro não grava milhares de calorias', async () => {
+  const { ficha } = await preparar()
+  await comPeso()
+  const id = await iniciarTreino(ficha.id)
+  await concluirSerie((await tabela('series_treino').where('treino_id').equals(id).toArray())[0])
+  await recuarInicio(id, 1440)
+  // Antes: 9600 kcal. O teto de 4 h dá 1600.
+  expect((await fecharAutomaticamente(id)).calorias).toBe(1600)
+})
+test('sem peso cadastrado o fechamento automático grava desconhecido, não zero', async () => {
+  const { ficha } = await preparar()
+  const id = await iniciarTreino(ficha.id)
+  await concluirSerie((await tabela('series_treino').where('treino_id').equals(id).toArray())[0])
+  await recuarInicio(id, 60)
+  // Antes: 0, e a sessão inteira desaparecia da conta do dia sem aviso.
+  expect((await fecharAutomaticamente(id)).calorias).toBeUndefined()
+})
+test('o aquecimento não pré-preenche a próxima sessão como série normal', async () => {
+  const { ficha, ex } = await preparar()
+  const id = await iniciarTreino(ficha.id)
+  const series = await tabela('series_treino').where('treino_id').equals(id).sortBy('numero_serie')
+  await concluirSerie({ ...series[0], tipo: 'aquecimento', peso_digitado: 20, repeticoes: 15 })
+  await concluirSerie({ ...series[1], peso_digitado: 100, repeticoes: 8 })
+  await tabela('treinos').update(id, { fim: new Date().toISOString() })
+  const proximo = await iniciarTreino(ficha.id)
+  const novas = await tabela('series_treino').where('treino_id').equals(proximo).sortBy('numero_serie')
+  // Antes, a primeira série da nova sessão nascia com 20 kg e 15 reps — a carga
+  // do aquecimento — como tipo 'normal', contradizendo a "Maior carga" ao lado.
+  expect(novas.map(s => [s.peso_digitado, s.repeticoes])).toEqual([[100, 8], [100, 8]])
+  expect(await maiorCarga(ex.id)).toBe(100)
+})
+test('corrigir o cadastro de peso corporal para carga total volta a valer', async () => {
+  const { ficha, ex } = await preparar()
+  await tabela('exercicios').update(ex.id, { modo_carga: 'peso_corporal' })
+  const id = await iniciarTreino(ficha.id)
+  for (const s of await tabela('series_treino').where('treino_id').equals(id).toArray()) await concluirSerie(s)
+  await tabela('treinos').update(id, { fim: new Date().toISOString() })
+  await tabela('exercicios').update(ex.id, { modo_carga: 'total' })
+  const proximo = await iniciarTreino(ficha.id)
+  // Antes, só a mudança PARA peso_corporal se propagava: as séries nasciam
+  // peso_corporal para sempre, sem coluna de carga e com volume zero.
+  expect((await tabela('series_treino').where('treino_id').equals(proximo).toArray()).every(s => s.modo_carga === 'total')).toBe(true)
+})
+test('a preferência de total x por lado da série anterior continua valendo', async () => {
+  const { ficha, ex } = await preparar()
+  await tabela('exercicios').update(ex.id, { modo_carga: 'total' })
+  const id = await iniciarTreino(ficha.id)
+  for (const s of await tabela('series_treino').where('treino_id').equals(id).toArray()) await concluirSerie({ ...s, modo_carga: 'por_lado', peso_digitado: 30 })
+  await tabela('treinos').update(id, { fim: new Date().toISOString() })
+  const proximo = await iniciarTreino(ficha.id)
+  expect((await tabela('series_treino').where('treino_id').equals(proximo).toArray()).every(s => s.modo_carga === 'por_lado')).toBe(true)
+})

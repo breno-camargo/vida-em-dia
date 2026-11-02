@@ -5,12 +5,12 @@ import { FiltrosAlimentos, type FiltroAlimentos } from './FiltrosAlimentos'
 import { tipoAlimento } from '../dados/tiposAlimentos'
 import { Painel } from './Painel'
 import { EscolherOpcao } from './EscolherOpcao'
-import { calcularPorcao, lerGramas, nomeAlimento, salvarRefeicaoCompleta } from '../dados/alimentacao'
+import { calcularPorcao, lerGramas, nomeAlimento, ordemAlimentos, salvarRefeicaoCompleta } from '../dados/alimentacao'
 import { alimentosComuns } from '../dados/alimentosComuns'
 import { criarRegistro, repositorio } from '../dados/repositorio'
 import type { Nutrientes, RefeicaoDia } from '../dados/modelos'
 
-type Alimento = Nutrientes & { tipo_alimento?: string; id: string; nome: string; base_quantidade_g: number; alimento_id?: string }
+type Alimento = Nutrientes & { tipo_alimento?: string; id: string; nome: string; base_quantidade_g: number; alimento_id?: string; vezes_usado?: number }
 type Item = { chave: string; alimento: Alimento; quantidade: number; original?: RefeicaoDia }
 const grupos = ['Café da manhã', 'Almoço', 'Jantar', 'Lanche', 'Pré-treino']
 const numero = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })
@@ -46,7 +46,7 @@ export function EditorRefeicao({ data, grupo, anteriores, fechar, cadastrar, sus
   const opcoes = useMemo<Alimento[]>(() => [
     ...pessoais.filter(a => a.base_quantidade_g).map(a => ({ ...a, id: `pessoal:${a.id}`, alimento_id: a.id, nome: nomeAlimento(a), base_quantidade_g: a.base_quantidade_g! })),
     ...alimentosComuns.filter(a => !config?.alimentos_comuns_ocultos?.includes(a.id)),
-  ].map(a => a as Alimento).filter(a => (filtro !== 'meus' || !!a.alimento_id) && (filtro !== 'tipo' || !tipo || tipoAlimento(a) === tipo) && !itens.some(i => i.alimento.id === a.id || (a.alimento_id && i.alimento.alimento_id === a.alimento_id)) && buscaNormal(a.nome).includes(buscaNormal(busca))), [pessoais, config, itens, busca, filtro, tipo])
+  ].map(a => a as Alimento).filter(a => (filtro !== 'meus' || !!a.alimento_id) && (filtro !== 'tipo' || !tipo || tipoAlimento(a) === tipo) && !itens.some(i => i.alimento.id === a.id || (a.alimento_id && i.alimento.alimento_id === a.alimento_id)) && buscaNormal(a.nome).includes(buscaNormal(busca))).sort(ordemAlimentos), [pessoais, config, itens, busca, filtro, tipo])
   const calculados = itens.map(i => ({ ...i, nutrientes: calcularPorcao(i.alimento, i.alimento.base_quantidade_g, i.quantidade) }))
   const kcal = calculados.reduce((s, i) => s + i.nutrientes.kcal, 0)
   const gramas = lerGramas(quantidade)

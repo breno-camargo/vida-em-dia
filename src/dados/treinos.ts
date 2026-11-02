@@ -3,7 +3,7 @@ import { banco, tabela } from './banco'
 import { criarRegistro } from './repositorio'
 import type { Exercicio, SerieTreino, Treino, TreinoExercicio } from './modelos'
 import { dataLocal } from '../utilitarios/data'
-import { cargaTotal, validarSerie, caloriasMusculacao } from '../utilitarios/treino'
+import { cargaTotal, validarSerie, caloriasDoTreino } from '../utilitarios/treino'
 import { desempenho, efetivas } from '../utilitarios/evolucao'
 
 export async function treinoAtivo() { return tabela('treinos').filter(t => !t.fim && !t.apagado_em).first() }
@@ -39,7 +39,11 @@ export async function descartarTreinoLivreVazio(id: string) {
 }
 export async function ultimasSeries(exercicio_id: string) {
   const treinos = await tabela('treinos').filter(t => Boolean(t.fim) && !t.apagado_em).toArray()
-  const series = await tabela('series_treino').where('exercicio_id').equals(exercicio_id).filter(s => Boolean(s.concluida_em) && !s.apagado_em && treinos.some(t => t.id === s.treino_id)).toArray()
+  // Sem excluir o aquecimento — o mesmo recorte que maiorCarga já usa logo
+  // abaixo —, a carga leve do aquecimento era sugerida como série normal da
+  // próxima sessão, por índice, e o painel "Último treino" contradizia a
+  // "Maior carga" exibida ao lado dele.
+  const series = await tabela('series_treino').where('exercicio_id').equals(exercicio_id).filter(s => Boolean(s.concluida_em) && !s.apagado_em && s.tipo !== 'aquecimento' && treinos.some(t => t.id === s.treino_id)).toArray()
   series.sort((a, b) => (b.concluida_em ?? '').localeCompare(a.concluida_em ?? ''))
   return series.filter(s => s.treino_id === series[0]?.treino_id).sort((a, b) => a.numero_serie - b.numero_serie)
 }
@@ -56,7 +60,12 @@ export async function montarExercicio(treino: Treino, ex: Exercicio, quantidade:
   if (ex.tipo === 'cardio') return
   const series: SerieTreino[] = Array.from({ length: quantidade }, (_, indice) => {
     const anterior = ultimas[indice] ?? ultimas.at(-1)
-    const modo = ex.modo_carga === 'peso_corporal' ? 'peso_corporal' : anterior?.modo_carga ?? ex.modo_carga
+    // A série anterior só carrega a preferência que é DELA: total x por lado,
+    // escolhido série por série em Serie.tsx. Peso corporal é do cadastro, e só
+    // a mudança PARA ele se propagava: quem corrigia o cadastro de peso_corporal
+    // para total ficava preso, a coluna de carga não voltava a aparecer e o
+    // volume do exercício era zero para sempre, sem saída pela interface.
+    const modo = ex.modo_carga === 'peso_corporal' || !anterior?.modo_carga || anterior.modo_carga === 'peso_corporal' ? ex.modo_carga : anterior.modo_carga
     const barra = anterior?.peso_barra ?? 0
     const peso = modo === 'peso_corporal' ? 0 : anterior?.peso_digitado ?? 0
     return { ...criarRegistro(treino.user_id), treino_id: treino.id, exercicio_id: ex.id, numero_serie: indice + 1, tipo: 'normal', peso_digitado: peso, peso_total: cargaTotal(peso, modo, barra), repeticoes: anterior?.repeticoes ?? 10, recorde: false, modo_carga: modo, peso_barra: barra }
@@ -108,8 +117,13 @@ export async function iniciarTreino(ficha_id?: string, encerrarAtual: boolean | 
         const minutos = Math.round(minutosReais)
         const medidas = await tabela('medidas_corporais').filter(m => !m.apagado_em && Boolean(m.peso)).sortBy('data')
         const peso = medidas.at(-1)?.peso
-        const forca = await tabela('treino_exercicios').where('treino_id').equals(ativo.id).filter(i => !i.apagado_em && i.tipo !== 'cardio').count()
-        await tabela('treinos').update(ativo.id, { fim, duracao_minutos: minutos, peso_corporal: peso, calorias: peso && forca ? caloriasMusculacao(peso, minutosReais) : 0, descanso_fim: null, atualizado_em: fim })
+        // O recorte era a contagem de EXERCÍCIOS de força do treino, não o
+        // esforço: a ficha aberta e abandonada cobrava o relógio inteiro sem
+        // uma única série concluída. caloriasDoTreino usa o mesmo critério do
+        // volume, desconta o cardio feito dentro do treino e limita a duração.
+        const series = await tabela('series_treino').where('treino_id').equals(ativo.id).toArray()
+        const minutosCardio = (await tabela('cardio_sessoes').where('treino_id').equals(ativo.id).filter(c => !c.apagado_em).toArray()).reduce((total, c) => total + c.duracao_minutos, 0)
+        await tabela('treinos').update(ativo.id, { fim, duracao_minutos: minutos, peso_corporal: peso, calorias: caloriasDoTreino(peso, minutosReais, minutosCardio, series), descanso_fim: null, atualizado_em: fim })
       } else {
         throw new Error(`Há um treino em andamento: ${ativo.titulo ?? 'Treino anterior'}. Use “Continuar treino” e finalize-o antes de iniciar outro.`)
       }

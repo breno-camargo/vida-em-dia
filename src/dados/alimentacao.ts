@@ -1,4 +1,4 @@
-import type { AlimentoFavorito, Nutrientes, RefeicaoDia } from './modelos'
+import type { AlimentoFavorito, ConsumoDiarioMeta, Nutrientes, RefeicaoDia } from './modelos'
 import { banco, tabela } from './banco'
 import { repositorio } from './repositorio'
 import { dataMedida } from './medidas'
@@ -20,6 +20,26 @@ export function agruparAlimentosRefeicao(registros: RefeicaoDia[]): RefeicaoDia[
     }
     return total
   })
+}
+
+// Um nutriente só soma quando todas as linhas o têm: tratar ausente como zero
+// publicaria como medido um total que ninguém informou.
+export function somaNutriente(registros: RefeicaoDia[], campo: keyof Nutrientes) {
+  if (!registros.length || registros.some(r => r[campo] === undefined)) return undefined
+  return registros.reduce((total, r) => total + r[campo]!, 0)
+}
+
+// Sem origem_meta não há como saber se a meta do dia foi digitada ou estimada;
+// chamar de "Meta" o que pode ter sido estimativa seria afirmar o que não se sabe.
+export function rotuloReferencia(origem?: ConsumoDiarioMeta['origem_meta']) {
+  if (origem === 'manual') return { titulo: 'Meta', atingida: 'Meta atingida', acima: ' kcal acima da meta' }
+  if (origem === 'manutencao') return { titulo: 'Referência estimada de manutenção', atingida: 'Referência atingida', acima: ' kcal acima da referência' }
+  return { titulo: 'Referência registrada', atingida: 'Referência atingida', acima: ' kcal acima da referência' }
+}
+
+// Alimentos mais usados primeiro; sem uso, ordem alfabética estável.
+export function ordemAlimentos(a: { nome: string; vezes_usado?: number }, b: { nome: string; vezes_usado?: number }) {
+  return (b.vezes_usado ?? 0) - (a.vezes_usado ?? 0) || a.nome.localeCompare(b.nome, 'pt-BR')
 }
 
 export async function alterarVisibilidadeAlimentosComuns(id?: string) {
@@ -75,6 +95,15 @@ export async function salvarRefeicaoCompleta(registros: RefeicaoDia[], anteriore
       }
       await repo.salvar(snapshot)
     }
+    // Um uso por linha gravada agora: na edição, as linhas que já existiam não
+    // contam de novo, senão reabrir e salvar a mesma refeição infla a ordenação.
+    const jaContadas = new Set((anteriores ?? []).map(r => r.id))
+    for (const registro of registros) {
+      if (!registro.alimento_id || jaContadas.has(registro.id)) continue
+      const alimento = await alimentos.obter(registro.alimento_id)
+      if (!alimento || alimento.apagado_em || alimento.eliminado_em) continue
+      await alimentos.salvar({ ...alimento, vezes_usado: (alimento.vezes_usado ?? 0) + 1 })
+    }
   })
 }
 
@@ -105,7 +134,11 @@ export function calcularPorcao(nutrientes: Nutrientes, base: number, quantidade:
     const valor = nutrientes[campo]
     if (valor === undefined) continue
     if (!Number.isFinite(valor) || valor < 0) throw new Error('Nutriente inválido.')
-    resultado[campo] = Math.round(valor * quantidade / base * 1e6) / 1e6
+    const convertido = Math.round(valor * quantidade / base * 1e6) / 1e6
+    // O fator de precisão estoura antes do produto: sem conferir a saída, uma
+    // porção de referência minúscula gravaria Infinity como se fosse medida.
+    if (!Number.isFinite(convertido)) throw new Error(`Não foi possível calcular ${campo}: confira a porção de referência do alimento e o valor do rótulo.`)
+    resultado[campo] = convertido
   }
   return resultado
 }

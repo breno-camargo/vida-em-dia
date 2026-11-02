@@ -153,7 +153,11 @@ export function ModoTreino({ id, online, fechar, abrirResumo = false, concluido 
     await banco.transaction('rw', tabela('series_treino'), tabela('treinos'), async () => {
       const atual = await tabela('series_treino').get(dados.id)
       const sessao = await tabela('treinos').get(id)
-      if (!atual || atual.apagado_em || sessao?.fim || (atual.concluida_em && !dados.concluida_em)) return
+      // O return silencioso deixava a alteração otimista de Serie.tsx na tela
+      // sem nada no banco: o valor mostrado não existia. Lançar é o que
+      // adicionarExercicio já faz, e Serie.tsx tem onde mostrar a mensagem.
+      if (sessao?.fim) throw new Error('O treino já foi finalizado.')
+      if (!atual || atual.apagado_em || (atual.concluida_em && !dados.concluida_em)) return
       await repositorio('series_treino').salvar({ ...dados, peso_total: cargaTotal(dados.peso_digitado, dados.modo_carga, dados.peso_barra) })
     })
   }

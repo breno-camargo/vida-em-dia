@@ -14,7 +14,18 @@ export function inicioSemana(data: string) { const d = new Date(`${data}T12:00:0
 export function metasCaloriasSeparadas(config: Pick<Configuracao, 'metas_calorias_separadas' | 'meta_calorias_gastas_util' | 'meta_calorias_gastas_fds_feriado'>) {
   return config.metas_calorias_separadas ?? config.meta_calorias_gastas_util !== config.meta_calorias_gastas_fds_feriado
 }
-export function tipoDia(data: string, feriados: Feriado[], descansoManual = false) { const dia = new Date(`${data}T12:00:00`).getDay(); return descansoManual || dia === 0 || dia === 6 || feriados.some(f => !f.apagado_em && f.data === data) ? 'fds_feriado' as const : 'util' as const }
+// descansoManual tem três estados: true força descanso num dia útil, false
+// desliga o descanso de um sábado, domingo ou feriado, e undefined deixa o
+// calendário decidir. Os chamadores passavam `=== true`, o que colapsava false em
+// undefined: o botão "Desativar descanso de hoje" dizia estar desligado, a tela
+// concordava, e a meta gravada no dia continuava sendo a de fim de semana. O
+// controle só funcionava num sentido. descansoDoDia sempre tratou o false como
+// escolha explícita; agora tipoDia também.
+export function tipoDia(data: string, feriados: Feriado[], descansoManual?: boolean) {
+  if (descansoManual !== undefined) return descansoManual ? 'fds_feriado' as const : 'util' as const
+  const dia = new Date(`${data}T12:00:00`).getDay()
+  return dia === 0 || dia === 6 || feriados.some(f => !f.apagado_em && f.data === data) ? 'fds_feriado' as const : 'util' as const
+}
 export function descansoDoDia(data: string, feriados: Feriado[], escolhas?: Record<string, boolean>) {
   const escolha = escolhas?.[data]
   return typeof escolha === 'boolean' ? escolha : tipoDia(data, feriados) === 'fds_feriado'
@@ -65,9 +76,17 @@ export async function salvarAtividade(data: string, passos: number, calorias_gas
     if(edicao&&destino&&destino.id!==edicao.id)throw new Error('Já existe um registro nessa data. Seus valores preenchidos foram mantidos; escolha outro dia ou edite o registro pelo histórico.')
     const existente = origem ?? destino
     const manterMetas = existente?.data === data
-    const tipo = tipoDia(data, await tabela('feriados').toArray(), config.descanso_por_data?.[data] === true)
+    // A tela só semeava os feriados do ano corrente, mas "Registrar um dia"
+    // aceita qualquer data passada: um 25/12 do ano anterior era decidido contra
+    // uma lista vazia e gravava a meta de dia útil para sempre. Semear aqui, pelo
+    // ano da DATA DO REGISTRO, é o único ponto por onde todo registro passa. A
+    // chamada entra nesta transação porque suas tabelas (configuracoes, feriados)
+    // são subconjunto das daqui, então a semeadura e o dia gravado são atômicos:
+    // se o put falhar, nenhum feriado novo fica para trás.
+    await iniciarFeriados(Number(data.slice(0,4)))
+    const tipo = tipoDia(data, await tabela('feriados').toArray(), config.descanso_por_data?.[data])
     const atualizado = new Date(Math.max(Date.now(),existente ? Date.parse(existente.atualizado_em)+1 : 0)).toISOString()
-    await tabela('atividade_diaria').put({ ...(existente ?? criarRegistro(config.user_id)), data, passos, calorias_gastas, tipo_dia:manterMetas ? existente.tipo_dia : tipo, meta_passos_aplicada:manterMetas ? existente.meta_passos_aplicada : (tipo === 'util' ? config.meta_passos_util : config.meta_passos_fds_feriado), meta_calorias_gastas_aplicada:manterMetas ? existente.meta_calorias_gastas_aplicada : (tipo === 'util' ? config.meta_calorias_gastas_util : config.meta_calorias_gastas_fds_feriado), atualizado_em:atualizado })
+    await tabela('atividade_diaria').put({ ...(existente ?? criarRegistro(config.user_id)), data, passos, calorias_gastas, tipo_dia:manterMetas ? existente.tipo_dia : tipo, meta_passos_aplicada:manterMetas ? existente.meta_passos_aplicada : (tipo === 'util' ? config.meta_passos_util : config.meta_passos_fds_feriado), meta_calorias_gastas_aplicada:manterMetas ? existente.meta_calorias_gastas_aplicada : (tipo === 'util' ? config.meta_calorias_gastas_util : config.meta_calorias_gastas_fds_feriado), modo_calorias_gastas_aplicado:manterMetas ? existente.modo_calorias_gastas_aplicado : config.modo_calorias_gastas, atualizado_em:atualizado })
   })
 }
 export async function marcarDescanso(data: string, nome = 'Dia de descanso') {

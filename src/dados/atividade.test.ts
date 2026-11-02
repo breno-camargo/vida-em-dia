@@ -24,3 +24,26 @@ describe('metasCaloriasSeparadas', () => {
     expect(fonte).not.toContain('config.metas_calorias_separadas&&')
   })
 })
+// Sem jsdom não há como renderizar AtividadeHoje (useLiveQuery devolve undefined
+// e o componente sai em null), então o que se pode fixar é a origem de cada
+// valor no código — como o teste acima já faz para metasCaloriasSeparadas.
+describe('AtividadeHoje: uma só meta por dia na tela', () => {
+  // metaKcal ignorava o valor gravado no dia e usava a configuração viva: o
+  // cartão dizia "Meta: 700" enquanto o gráfico e o contador "X de 7 dias"
+  // comparavam o mesmo dia com os 300 gravados, contra a promessa da própria
+  // tela ("Metas já registradas no histórico ficam preservadas").
+  it('o cartão de calorias lê a meta gravada, igual a passos, gráfico e contador', () => {
+    const fonte = readFileSync(new URL('../componentes/AtividadeHoje.tsx', import.meta.url), 'utf8')
+    expect(fonte).toContain('const metaPassos=registro?.meta_passos_aplicada??')
+    expect(fonte).toContain('const metaKcal=registro?.meta_calorias_gastas_aplicada??')
+    expect(fonte).not.toContain('O resumo de hoje acompanha ajustes da meta')
+  })
+  // O aviso de total parcial era concatenado sem olhar o modo e só enxergava o
+  // cardio; a decisão passou para totalParcialDoDia, que resolve o modo do dia.
+  it('o aviso de total parcial vem do domínio, não do modo cru da configuração', () => {
+    const fonte = readFileSync(new URL('../componentes/AtividadeHoje.tsx', import.meta.url), 'utf8')
+    expect(fonte).toContain("modoGasto==='total_manual'")
+    expect(fonte).not.toContain("config.modo_calorias_gastas==='total_manual'")
+    expect(fonte).not.toContain('calorias_estimadas===undefined')
+  })
+})

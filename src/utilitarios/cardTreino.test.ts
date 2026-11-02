@@ -60,6 +60,33 @@ test('texto copiável usa apenas resultados reais e não inventa calorias ou rec
   expect(texto).not.toMatch(/NaN|undefined|calorias|recorde/)
 })
 
+test('card clássico de peso corporal troca o volume zero pelas repetições', async () => {
+  const corporal = { ...dados, volume: 0, repeticoesCorporais: 40 }
+  const texto = textoTreino(treino, corporal)
+  expect(texto).toContain('Repetições: 40 reps')
+  expect(texto).not.toContain('0 kg')
+  expect(texto).not.toContain('Volume')
+  const { escrever } = prepararCanvas()
+  await criarCardTreino(treino, corporal, undefined, { modelo: 'classico' })
+  const escritos = escrever.mock.calls.map(c => c[0])
+  expect(escritos).toContain('REPETIÇÕES')
+  expect(escritos).toContain('40 reps')
+  expect(escritos).not.toContain('VOLUME TOTAL')
+  expect(escritos).not.toContain('0 kg')
+})
+
+test('card clássico com carga mantém o volume no destaque', async () => {
+  const texto = textoTreino(treino, { ...dados, repeticoesCorporais: 40 })
+  expect(texto).toContain('Volume: 507 kg')
+  expect(texto).toContain('Repetições: 40 reps')
+  const { escrever } = prepararCanvas()
+  await criarCardTreino(treino, dados, undefined, { modelo: 'classico' })
+  const escritos = escrever.mock.calls.map(c => c[0])
+  expect(escritos).toContain('VOLUME TOTAL')
+  expect(escritos).toContain('507 kg')
+  expect(escritos).not.toContain('REPETIÇÕES')
+})
+
 test('adesivo de peso corporal mostra repetições sem volume zero', () => {
   const metricas = metricasAdesivo(treino, { ...dados, volume: 0, repeticoesCorporais: 42 })
   expect(metricas.some(m => m.id === 'volume')).toBe(false)

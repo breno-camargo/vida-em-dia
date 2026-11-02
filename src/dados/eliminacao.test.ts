@@ -101,3 +101,55 @@ test('continue recusando registro de outro dono',async()=>{
  await eliminarRegistro('fichas','ficha-de-outro',true)
  expect((await tabela('fichas').get('ficha-de-outro'))?.nome).toBe('De outra conta')
 })
+
+// --- Regressão: a cascata eliminava filha ATIVA, sem retenção e sem Desfazer ---
+async function historicoSintetico(){
+ const ex={...criarRegistro(),id:'ex-agachamento',nome:'Agachamento',tipo:'forca',grupo_muscular:'Pernas',equipamento:'Barra',descanso_padrao_segundos:90,modo_carga:'total',peso_barra:0,nota_fixa:'',como_fazer:'',musculos:'Pernas',origem:'manual'}
+ await banco.table('exercicios').put(ex)
+ const treino={...criarRegistro(),id:'treino-feito',data:'2026-09-01',inicio:'2026-09-01T10:00:00Z',fim:'2026-09-01T11:00:00Z',observacao:''}
+ await banco.table('treinos').put(treino)
+ const item={...criarRegistro(),id:'item-feito',treino_id:treino.id,exercicio_id:ex.id,nome:'Agachamento',ordem:0,descanso_segundos:90}
+ await banco.table('treino_exercicios').put(item)
+ const serie={...criarRegistro(),id:'serie-feita',treino_id:treino.id,exercicio_id:ex.id,numero_serie:1,tipo:'normal',peso_digitado:100,peso_total:100,repeticoes:8,concluida_em:'2026-09-01T10:20:00Z',recorde:false}
+ await banco.table('series_treino').put(serie)
+ const cardio={...criarRegistro(),id:'cardio-vinculado',treino_id:treino.id,data:'2026-09-01',tipo:'corrida',duracao_minutos:20,observacao:''}
+ await banco.table('cardio_sessoes').put(cardio)
+ return {ex,treino,item,serie,cardio}
+}
+test('excluir exercício do catálogo e purgar não elimina o histórico de treino que o usou',async()=>{
+ const {ex}=await historicoSintetico()
+ // Exatamente o que Treino.tsx faz no "Excluir" do catálogo, que oferece Desfazer
+ // e nada diz sobre o histórico, 31 dias antes da purga automática.
+ const agora=Date.parse('2026-11-01T12:00:00Z')
+ await banco.table('exercicios').update(ex.id,{apagado_em:new Date(agora-31*86400000).toISOString()})
+ await purgarRemovidos(agora)
+ expect((await banco.table('exercicios').get(ex.id)).eliminado_em).toBeTruthy()
+ for(const[nome,id,campo,valor]of [['series_treino','serie-feita','repeticoes',8],['treino_exercicios','item-feito','nome','Agachamento'],['cardio_sessoes','cardio-vinculado','duracao_minutos',20]] as const){
+  const r=await banco.table(nome).get(id)
+  expect(r.eliminado_em,`${nome} não deve ser eliminado`).toBeUndefined()
+  expect(r.apagado_em,`${nome} não deve ser removido`).toBeNull()
+  expect(r[campo]).toBe(valor)
+ }
+})
+test('eliminar definitivamente o exercício preserva o histórico e ainda elimina as fotos dele',async()=>{
+ const {ex}=await historicoSintetico()
+ const foto={...criarRegistro(),id:'foto-maquina',tipo:'maquina',data:'2026-09-01',angulo:null,exercicio_id:ex.id,tamanho_bytes:10}
+ await banco.table('fotos').put(foto)
+ await eliminarRegistro('exercicios',ex.id,true)
+ expect((await banco.table('fotos').get(foto.id)).eliminado_em).toBeTruthy()
+ expect((await banco.table('series_treino').get('serie-feita')).repeticoes).toBe(8)
+})
+test('remover o treino do histórico e purgar elimina as séries, mas não o cardio vinculado',async()=>{
+ const {treino}=await historicoSintetico()
+ const agora=Date.parse('2026-11-01T12:00:00Z')
+ await banco.table('treinos').update(treino.id,{apagado_em:new Date(agora-31*86400000).toISOString()})
+ await purgarRemovidos(agora)
+ // Série e item não existem fora do treino: vão com ele.
+ expect((await banco.table('series_treino').get('serie-feita')).eliminado_em).toBeTruthy()
+ expect((await banco.table('treino_exercicios').get('item-feito')).eliminado_em).toBeTruthy()
+ // O cardio aparece sozinho na tela Cardio, com duração e distância próprias, e
+ // o usuário não o removeu: treino_id é só um vínculo.
+ const cardio=await banco.table('cardio_sessoes').get('cardio-vinculado')
+ expect(cardio.eliminado_em).toBeUndefined()
+ expect(cardio.duracao_minutos).toBe(20)
+})

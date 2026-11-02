@@ -21,7 +21,7 @@ export function Hoje({ abrir, registrarMedida, abrirBackup, abrirConta, configur
     <div className="titulo-secao"><h2>Seu dia, em equilíbrio</h2><span>Hoje</span></div>
     <div className="grade-cartoes grade-equilibrio">
       <button className="cartao" onClick={() => abrir('Treino')}><Dumbbell className="verde" /><span>Treino e cardio</span><strong className="convite-treino">Vamos começar</strong><small>Seu próximo movimento</small></button>
-      <button className="cartao" onClick={() => abrir('Comida')}><Utensils className="laranja" /><span>Alimentação</span><strong>{caloriasHoje.toLocaleString('pt-BR')} <small>kcal</small></strong><small>{consumoHoje.length ? `${consumoHoje.length} ${consumoHoje.length === 1 ? 'item' : 'itens'} registrados` : 'Toque para registrar'}</small></button>
+      <button className="cartao" onClick={() => abrir('Comida')}><Utensils className="laranja" /><span>Alimentação</span><strong>{caloriasHoje.toLocaleString('pt-BR', { maximumFractionDigits: 0 })} <small>kcal</small></strong><small>{consumoHoje.length ? `${consumoHoje.length} ${consumoHoje.length === 1 ? 'item registrado' : 'itens registrados'}` : 'Toque para registrar'}</small></button>
       <AguaHoje configurar={configurarAgua} />
     </div>
     <AtividadeHoje />

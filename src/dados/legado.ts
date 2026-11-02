@@ -42,8 +42,20 @@ export async function importarLegado(usuario:string,incluirSemDono:boolean,confi
  const geracao=geracaoAtual(), dados=await consultarLegado(usuario,incluirSemDono)
  if(!dados)return
  const config=await banco.table('configuracoes').where('chave').equals('principal').first()
+ if(!config)throw new Error('Aguarde a inicialização do app antes de importar os dados antigos.')
  const anterior=dados.configuracoes.find(r=>r.chave==='principal'&&!r.apagado_em)
- dados.configuracoes=[anterior?{...anterior,id:config.id,atualizado_em:new Date().toISOString()}:config]
+ // O perfil legado COMPLETA o atual; antes ele o substituía inteiro.
+ // importarBackup grava configuracoes com put, e o legado é parcial por
+ // natureza: todo campo que ele não conhece — altura, meta de peso, meta de
+ // proteína, garrafa, data de nascimento, sexo e nível de atividade do cálculo
+ // de energia, alimentos ocultos, meta de cardio — era zerado. E com
+ // atualizado_em de agora o perfil mutilado ganhava o LWW e ia para os outros
+ // aparelhos. Campos de aparelho nunca vêm do arquivo, como em motor.ts.
+ const porAparelho=['ultimo_backup','ultima_sincronizacao','sync_automatico']
+ const doLegado=anterior?Object.fromEntries(Object.entries(anterior).filter(([c,v])=>v!==undefined&&!porAparelho.includes(c))):{}
+ // Sem nada vindo do legado, o perfil atual segue como está: tocar o
+ // atualizado_em mandaria uma gravação sem conteúdo para os outros aparelhos.
+ dados.configuracoes=[Object.keys(doLegado).length?{...config,...doLegado,id:config.id,chave:'principal',criado_em:config.criado_em,apagado_em:null,atualizado_em:new Date().toISOString()}:config]
  for(const foto of dados.fotos)for(const campo of ['imagem_local','miniatura_local'])if(foto[campo] instanceof Blob)foto[campo]=await blobParaJson(foto[campo])
  if(geracao!==geracaoAtual())throw new Error('A conta mudou. Importação cancelada.')
  await importarBackup({app:'vida-em-dia',versao:1,schema:banco.verno,criado_em:new Date().toISOString(),fotos_incluidas:true,tabelas:dados},'mesclar')

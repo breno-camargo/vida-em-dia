@@ -1,9 +1,11 @@
 import 'fake-indexeddb/auto'
+import { readFileSync } from 'node:fs'
 import { beforeEach, expect, test } from 'vitest'
 import { banco, tabela } from './banco'
 import { iniciarBanco } from './configuracoes'
 import { criarRegistro, repositorio } from './repositorio'
-import { caloriasCardio, novoCardio, salvarCardio, velocidadeCardio, ritmoCardio, gastoDoDia, recordesCardio } from './cardio'
+import { camposDaModalidade } from './detalhesCardio'
+import { caloriasCardio, novoCardio, salvarCardio, velocidadeCardio, ritmoCardio, gastoDoDia, recordesCardio, tiposCardio, modoGastoDoDia, totalParcialDoDia, limparCamposDeOutraModalidade } from './cardio'
 import { feriadosNacionais, iniciarFeriados, salvarAtividade, salvarFormularioAtividade, tipoDia } from './atividade'
 import { salvarMedida } from './medidas'
 import { iniciarBiblioteca } from './biblioteca'
@@ -105,7 +107,14 @@ test('evite duplicar o total do relógio com treino e cardio',async()=>{
  const treino={...criarRegistro(),data:atividade.data,inicio:'2026-01-03T10:00:00Z',fim:'2026-01-03T11:00:00Z',observacao:'',calorias:300}
  const cardio={...novoCardio(),data:atividade.data,duracao_minutos:30,calorias_informadas:200}
  expect(gastoDoDia(atividade.data,[treino],[cardio],atividade,{...config,fator_calorias_cardio:80})).toBe(560)
- expect(gastoDoDia(atividade.data,[treino],[cardio],atividade,{...config,modo_calorias_gastas:'total_manual'})).toBe(100)
+ // O registro agora guarda o modo vigente quando foi gravado, então a asserção
+ // original (registro gravado em 'soma' + configuração 'total_manual' ⇒ 100)
+ // descrevia justamente a reinterpretação do histórico que passou a ser bug.
+ // Mantido o que ela queria fixar — no total_manual o total é só o informado —
+ // nos dois casos em que o modo do dia é total_manual: registro antigo sem o
+ // campo, que segue a configuração, e registro gravado nesse modo.
+ expect(gastoDoDia(atividade.data,[treino],[cardio],{...atividade,modo_calorias_gastas_aplicado:undefined},{...config,modo_calorias_gastas:'total_manual'})).toBe(100)
+ expect(gastoDoDia(atividade.data,[treino],[cardio],{...atividade,modo_calorias_gastas_aplicado:'total_manual'},config)).toBe(100)
  expect(gastoDoDia(atividade.data,[treino],[cardio],undefined,{...config,modo_calorias_gastas:'total_manual'})).toBeUndefined()
 })
 test('preserve metas aplicadas mesmo depois de alterar configurações',async()=>{
@@ -258,4 +267,124 @@ test('distâncias em quilômetros e metros persistem com precisão de um metro',
   const salva=(await tabela('cardio_sessoes').get(sessao.id))!
   expect(partesDistancia(salva.distancia_km!)).toEqual({km:Number(km),metros:Number(m)})
  }
+})
+test('semeie os feriados do ano da data registrada antes de decidir o tipo do dia',async()=>{
+ // App instalado em 2026: a tela só semeava 2026, então 25/12/2025 (quinta,
+ // Natal) era decidido contra lista vazia e gravava para sempre a meta de dia
+ // útil. O erro ficava no registro mesmo depois de o ano ser semeado.
+ await iniciarFeriados(2026)
+ await salvarAtividade('2025-12-25',3000,100)
+ const natal=(await tabela('atividade_diaria').where('data').equals('2025-12-25').first())!
+ expect(natal.tipo_dia).toBe('fds_feriado')
+ expect(natal.meta_passos_aplicada).toBe(4000)
+ expect(await tabela('feriados').where('data').equals('2025-12-25').count()).toBe(1)
+ const feriados=await tabela('feriados').count()
+ await salvarAtividade('2025-12-24',1000,50)
+ expect(await tabela('feriados').count()).toBe(feriados)
+ expect((await tabela('atividade_diaria').where('data').equals('2025-12-24').first())?.tipo_dia).toBe('util')
+})
+test('grave no dia o modo de calorias vigente e preserve-o ao reeditar o mesmo dia',async()=>{
+ await salvarAtividade('2026-01-05',5000,2500)
+ const config=(await tabela('configuracoes').where('chave').equals('principal').first())!
+ expect((await tabela('atividade_diaria').where('data').equals('2026-01-05').first())?.modo_calorias_gastas_aplicado).toBe('soma')
+ await tabela('configuracoes').update(config.id,{modo_calorias_gastas:'total_manual'})
+ await salvarAtividade('2026-01-05',6000,2500)
+ expect((await tabela('atividade_diaria').where('data').equals('2026-01-05').first())?.modo_calorias_gastas_aplicado).toBe('soma')
+ await salvarAtividade('2026-01-06',1000,2500)
+ expect((await tabela('atividade_diaria').where('data').equals('2026-01-06').first())?.modo_calorias_gastas_aplicado).toBe('total_manual')
+})
+test('trocar o modo de calorias não reinterpreta o histórico já gravado',async()=>{
+ const config=(await tabela('configuracoes').where('chave').equals('principal').first())!
+ await tabela('configuracoes').update(config.id,{modo_calorias_gastas:'total_manual'})
+ await salvarAtividade('2026-01-05',5000,2500)
+ const atividade=(await tabela('atividade_diaria').where('data').equals('2026-01-05').first())!
+ const treino={...criarRegistro(),data:'2026-01-05',inicio:'2026-01-05T10:00:00Z',fim:'2026-01-05T11:00:00Z',observacao:'',calorias:400}
+ const cardio={...novoCardio(),data:'2026-01-05',duracao_minutos:30,calorias_informadas:250}
+ const soma={...config,modo_calorias_gastas:'soma' as const}
+ expect(atividade.modo_calorias_gastas_aplicado).toBe('total_manual')
+ expect(gastoDoDia('2026-01-05',[treino],[cardio],atividade,soma)).toBe(2500)
+ // Registro antigo não tem o campo e volta a seguir a configuração, como era antes.
+ expect(gastoDoDia('2026-01-05',[treino],[cardio],{...atividade,modo_calorias_gastas_aplicado:undefined},soma)).toBe(3150)
+ expect(modoGastoDoDia(undefined,soma)).toBe('soma')
+ expect(modoGastoDoDia(atividade,soma)).toBe('total_manual')
+})
+test('o backup aceita o modo aplicado do dia e recusa valor fora do enum',async()=>{
+ const {exportarBackup,validarBackup}=await import('./backup')
+ await salvarAtividade('2026-01-05',5000,2500)
+ const arquivo=JSON.parse(JSON.stringify(await exportarBackup(false)))
+ const linha=arquivo.tabelas.atividade_diaria[0]
+ expect(linha.modo_calorias_gastas_aplicado).toBe('soma')
+ expect(()=>validarBackup(arquivo)).not.toThrow()
+ linha.modo_calorias_gastas_aplicado='relogio'
+ expect(()=>validarBackup(arquivo)).toThrow('Modo de calorias do dia inválido')
+ linha.modo_calorias_gastas_aplicado=1
+ expect(()=>validarBackup(arquivo)).toThrow('Texto inválido em atividade_diaria')
+ // Opcional: registro gravado antes do campo não pode ser recusado.
+ delete linha.modo_calorias_gastas_aplicado
+ expect(()=>validarBackup(arquivo)).not.toThrow()
+})
+test('o total parcial vê cardio sem estimativa e treino sem peso, e não existe no total manual',async()=>{
+ const config=(await tabela('configuracoes').where('chave').equals('principal').first())!
+ await salvarAtividade('2026-01-05',5000,100)
+ const atividade=(await tabela('atividade_diaria').where('data').equals('2026-01-05').first())!
+ const semEstimativa={...novoCardio('boxe'),data:'2026-01-05',duracao_minutos:30}
+ const comCalorias={...novoCardio('corrida'),data:'2026-01-05',duracao_minutos:30,calorias_informadas:300}
+ const semPeso={...criarRegistro(),data:'2026-01-05',inicio:'2026-01-05T10:00:00Z',fim:'2026-01-05T11:00:00Z',observacao:''}
+ expect(totalParcialDoDia('2026-01-05',[],[comCalorias],atividade,config)).toBe(false)
+ expect(totalParcialDoDia('2026-01-05',[],[semEstimativa],atividade,config)).toEqual({cardio:true,treino:false})
+ expect(totalParcialDoDia('2026-01-05',[semPeso],[comCalorias],atividade,config)).toEqual({cardio:false,treino:true})
+ expect(totalParcialDoDia('2026-01-05',[semPeso],[semEstimativa],atividade,config)).toEqual({cardio:true,treino:true})
+ expect(totalParcialDoDia('2026-01-05',[{...semPeso,calorias:0}],[comCalorias],atividade,config)).toBe(false)
+ expect(totalParcialDoDia('2026-01-05',[{...semPeso,fim:undefined}],[comCalorias],atividade,config)).toBe(false)
+ expect(totalParcialDoDia('2026-01-05',[{...semPeso,apagado_em:'agora'}],[{...semEstimativa,apagado_em:'agora'}],atividade,config)).toBe(false)
+ expect(totalParcialDoDia('2026-01-04',[semPeso],[semEstimativa],undefined,config)).toBe(false)
+ // No total_manual o cardio nem entra na conta: o aviso contradizia a nota do modo.
+ expect(totalParcialDoDia('2026-01-05',[semPeso],[semEstimativa],{...atividade,modo_calorias_gastas_aplicado:'total_manual'},config)).toBe(false)
+ expect(totalParcialDoDia('2026-01-05',[semPeso],[semEstimativa],undefined,{...config,modo_calorias_gastas:'total_manual'})).toBe(false)
+ const fonte=readFileSync(new URL('../componentes/AtividadeHoje.tsx',import.meta.url),'utf8')
+ expect(fonte).toContain('totalParcialDoDia(hoje,dados.treinos,dados.cardio,registro,config)')
+})
+test('trocar a modalidade descarta campos órfãos e preserva os que a nova aceita',()=>{
+ const opcionais=['distancia_km','velocidade_media_kmh','inclinacao_pct','passos','cadencia_rpm','potencia_watts','comprimentos_piscina','piscina_metros'] as const
+ const corrida={...novoCardio('corrida'),data:'2026-01-05',duracao_minutos:30,distancia_km:5,velocidade_media_kmh:10,passos:6000,fc_media:140,fc_max:170,calorias_informadas:300,observacao:'teste',treino_id:'t1'}
+ const boxe=limparCamposDeOutraModalidade({...corrida,tipo:'boxe'})
+ expect(boxe.distancia_km).toBeUndefined()
+ expect(boxe.velocidade_media_kmh).toBeUndefined()
+ expect(boxe.passos).toBeUndefined()
+ expect(boxe).toMatchObject({tipo:'boxe',data:'2026-01-05',duracao_minutos:30,fc_media:140,fc_max:170,calorias_informadas:300,observacao:'teste',treino_id:'t1'})
+ // distancia_km vale para toda modalidade de deslocamento: não pode ser apagada à toa.
+ expect(limparCamposDeOutraModalidade({...corrida,tipo:'esteira',inclinacao_pct:3})).toMatchObject({distancia_km:5,velocidade_media_kmh:10,passos:6000,inclinacao_pct:3})
+ const natacao=limparCamposDeOutraModalidade({...corrida,tipo:'natacao',comprimentos_piscina:20,piscina_metros:25})
+ expect(natacao).toMatchObject({distancia_km:5,velocidade_media_kmh:10,comprimentos_piscina:20,piscina_metros:25})
+ expect(natacao.passos).toBeUndefined()
+ const todos={...corrida,inclinacao_pct:3,cadencia_rpm:80,potencia_watts:150,comprimentos_piscina:20,piscina_metros:25}
+ for(const [tipo] of tiposCardio){
+  const limpa=limparCamposDeOutraModalidade({...todos,tipo})
+  expect(opcionais.filter(c=>limpa[c]!==undefined).slice().sort()).toEqual([...camposDaModalidade(tipo)].sort())
+ }
+ const fonte=readFileSync(new URL('../componentes/EditorCardio.tsx',import.meta.url),'utf8')
+ expect(fonte).toContain('limparCamposDeOutraModalidade({...d,tipo:tiposCardio[i][0]})')
+})
+test('calorias informadas em zero não apagam a estimativa nem fingem total completo',async()=>{
+ await salvarMedida({...criarRegistro(),data:'2026-01-01',peso:70})
+ const s={...novoCardio('corrida'),data:'2026-01-05',duracao_minutos:45,calorias_informadas:0}
+ await salvarCardio(s)
+ const salva=(await tabela('cardio_sessoes').get(s.id))!
+ expect(salva.calorias_informadas).toBeUndefined()
+ expect(salva.calorias_estimadas).toBe(394)
+ expect(caloriasCardio(salva)).toBe(394)
+ expect(totalParcialDoDia('2026-01-05',[],[salva],undefined,(await tabela('configuracoes').where('chave').equals('principal').first())!)).toBe(false)
+ // fator 0 é outra coisa e continua valendo: desliga a contribuição do cardio na
+ // soma sem perder o valor informado ou estimado da sessão.
+ const config=(await tabela('configuracoes').where('chave').equals('principal').first())!
+ expect(caloriasCardio(salva,0)).toBe(0)
+ expect(gastoDoDia('2026-01-05',[],[salva],undefined,{...config,fator_calorias_cardio:0})).toBe(0)
+})
+test('o resumo do dia formata distância pelo mesmo utilitário da tela Cardio',async()=>{
+ const {formatarDistanciaCardio}=await import('../utilitarios/distanciaCardio')
+ expect(formatarDistanciaCardio(0.754)).toBe('754 m')
+ expect((0.754).toLocaleString('pt-BR')).toBe('0,754')
+ const fonte=readFileSync(new URL('../componentes/ResumoCardioDia.tsx',import.meta.url),'utf8')
+ expect(fonte).toContain('formatarDistanciaCardio(s.distancia_km)')
+ expect(fonte).not.toContain('distancia_km.toLocaleString')
 })
