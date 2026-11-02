@@ -41,6 +41,14 @@ export function pesoReducao(peso: number, proporcao = 0.75) {
   if (!(peso > 0)) return 0
   return Math.min(peso, Math.max(1, Math.floor(peso * proporcao / PASSO_CARGA)) * PASSO_CARGA)
 }
+// Não valida o passo de 0,25 kg de propósito. O seletor de carga só oferece esse
+// passo, então carga fora dele só entra por importação legada, backup antigo ou
+// sync de outra versão — e recusá-la aqui tornaria essas séries impossíveis de
+// EDITAR, inclusive para corrigir a própria carga: validarSerie é chamada antes de
+// concluir e de gravar. O usuário ficaria preso a um registro que o app se recusa
+// a aceitar e não explica. Quem precisar arredondar tem pesoReducao e o seletor;
+// recusar retroativamente exigiria migração, que é decisão de produto, não de
+// validação de formulário.
 export function validarSerie(serie: SerieTreino) {
   const valida = (peso: number, reps: number) => Number.isFinite(peso) && peso >= 0 && peso <= 2000 && Number.isInteger(reps) && reps >= 1 && reps <= 1000
   if (!valida(serie.peso_digitado, serie.repeticoes) || !Number.isFinite(serie.peso_barra ?? 0) || (serie.peso_barra ?? 0) < 0 || (serie.peso_barra ?? 0) > 100) throw new Error('Confira a carga, a barra e as repetições da série.')

@@ -4,7 +4,7 @@ import { beforeEach, expect, test } from 'vitest'
 import { banco, tabela } from './banco'
 import { iniciarBanco } from './configuracoes'
 import { iniciarBiblioteca } from './biblioteca'
-import { cancelarTreino, descartarTreinoLivreVazio, adicionarExercicio, iniciarTreino, treinoAtivo, concluirSerie, aplicarValoresProximas, maiorCarga } from './treinos'
+import { cancelarTreino, descartarTreinoLivreVazio, adicionarExercicio, iniciarTreino, treinoAtivo, concluirSerie, salvarSerieDoTreino, aplicarValoresProximas, maiorCarga } from './treinos'
 import { removerTreino, restaurarTreino } from './historico'
 import { criarRegistro } from './repositorio'
 import { salvarFicha } from './fichas'
@@ -28,14 +28,74 @@ async function preparar() {
   return { ficha, ex }
 }
 
-test('primeira execucao ignora barra padrao do cadastro antigo', async () => {
+test('primeira execucao herda a barra do cadastro sem inventar carga', async () => {
   const { ficha, ex } = await preparar()
   await tabela('exercicios').update(ex.id, { modo_carga: 'por_lado', peso_barra: 20 })
   const id = await iniciarTreino(ficha.id)
   const series = await tabela('series_treino').where('treino_id').equals(id).toArray()
   expect(series.length).toBeGreaterThan(0)
-  expect(series.every(s => s.peso_barra === 0 && s.peso_total === 0)).toBe(true)
+  // A barra cadastrada chega na série. É o que o seletor "Peso da barra" do
+  // EditorExercicio e o texto "o app soma os dois lados e o peso da barra"
+  // prometem; antes ninguém lia Exercicio.peso_barra e era preciso reabrir o
+  // seletor de cada série para repetir o valor já cadastrado.
+  expect(series.every(s => s.peso_barra === 20)).toBe(true)
+  // E segue sem carga anunciada: zero por lado mais 20 de barra não são 20 kg
+  // levantados — era disto que o nome antigo deste teste cuidava.
+  expect(series.every(s => s.peso_digitado === 0 && s.peso_total === 0)).toBe(true)
   expect((await tabela('exercicios').get(ex.id))?.peso_barra).toBe(20)
+})
+test('a barra da série anterior tem precedência sobre o cadastro, inclusive o zero explícito', async () => {
+  const { ficha, ex } = await preparar()
+  await tabela('exercicios').update(ex.id, { modo_carga: 'por_lado', peso_barra: 20 })
+  const anterior = await iniciarTreino(ficha.id)
+  const antigas = await tabela('series_treino').where('treino_id').equals(anterior).sortBy('numero_serie')
+  // "Use 0 kg para não somar uma barra à carga", diz o seletor da série: quem
+  // escolheu isso não pode receber a barra do cadastro de volta no treino seguinte.
+  await concluirSerie({ ...antigas[0], peso_digitado: 30, peso_barra: 0 })
+  await concluirSerie({ ...antigas[1], peso_digitado: 30, peso_barra: 0 })
+  await tabela('treinos').update(anterior, { fim: new Date().toISOString() })
+  const atual = await iniciarTreino(ficha.id)
+  const series = await tabela('series_treino').where('treino_id').equals(atual).toArray()
+  expect(series.every(s => s.peso_barra === 0)).toBe(true)
+  expect(series.every(s => s.peso_total === 60)).toBe(true)
+})
+test('carga total não carrega a barra do cadastro', async () => {
+  const { ficha, ex } = await preparar()
+  // O cadastro só oferece o seletor de barra no modo por lado, então uma barra
+  // sobrando num exercício de carga total é resíduo e não pode virar peso.
+  await tabela('exercicios').update(ex.id, { modo_carga: 'total', peso_barra: 20 })
+  const id = await iniciarTreino(ficha.id)
+  const series = await tabela('series_treino').where('treino_id').equals(id).toArray()
+  expect(series.every(s => s.peso_barra === 0 && s.peso_total === 0)).toBe(true)
+})
+test('recorde é recalculado quando a série concluída é corrigida para baixo', async () => {
+  const { ficha } = await preparar()
+  const anterior = await iniciarTreino(ficha.id)
+  const antigas = await tabela('series_treino').where('treino_id').equals(anterior).toArray()
+  await concluirSerie({ ...antigas[0], peso_digitado: 60 })
+  await tabela('treinos').update(anterior, { fim: new Date().toISOString() })
+  const atual = await iniciarTreino(ficha.id)
+  const series = await tabela('series_treino').where('treino_id').equals(atual).toArray()
+  await concluirSerie({ ...series[0], peso_digitado: 100 })
+  const gravada = (await tabela('series_treino').get(series[0].id))!
+  expect(gravada.recorde).toBe(true)
+  // Corrigir 100 kg para 50 kg não é mais recorde nenhum. Antes, a edição
+  // recomputava peso_total e deixava recorde como estava: o true seguia gravado,
+  // sincronizado e dentro do backup numa série que não é recorde de nada.
+  await salvarSerieDoTreino({ ...gravada, peso_digitado: 50 }, atual)
+  const corrigida = (await tabela('series_treino').get(series[0].id))!
+  expect(corrigida.peso_total).toBe(50)
+  expect(corrigida.recorde).toBe(false)
+  // E volta a ser recorde quando a correção ainda supera o histórico.
+  await salvarSerieDoTreino({ ...corrigida, peso_digitado: 80 }, atual)
+  expect((await tabela('series_treino').get(series[0].id))?.recorde).toBe(true)
+})
+test('série ainda pendente nunca é gravada como recorde', async () => {
+  const { ficha } = await preparar()
+  const id = await iniciarTreino(ficha.id)
+  const series = await tabela('series_treino').where('treino_id').equals(id).toArray()
+  await salvarSerieDoTreino({ ...series[0], peso_digitado: 500, recorde: true }, id)
+  expect((await tabela('series_treino').get(series[0].id))?.recorde).toBe(false)
 })
 test('inicie um único treino e preserve o andamento ao reabrir', async () => {
   const { ficha } = await preparar()

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { SerieTreino } from '../dados/modelos'
-import { caloriasDoTreino, caloriasMusculacao, minutosMusculacao, MINUTOS_MUSCULACAO_MAXIMO } from './treino'
+import { caloriasDoTreino, caloriasMusculacao, minutosMusculacao, pesoReducao, validarSerie, MINUTOS_MUSCULACAO_MAXIMO } from './treino'
 import { criarRegistro } from '../dados/repositorio'
 const serie = (campos: Partial<SerieTreino> = {}): SerieTreino => ({ ...criarRegistro(), treino_id: 't', exercicio_id: 'e', numero_serie: 1, tipo: 'normal', peso_digitado: 100, peso_total: 100, repeticoes: 8, concluida_em: '2026-11-01T10:00:00Z', recorde: false, ...campos })
 test('a musculação não cobra os minutos que o cardio do treino já cobrou', () => {
@@ -44,4 +44,18 @@ test('sem peso cadastrado o gasto é desconhecido, não zero', () => {
   expect(caloriasDoTreino(0, 45, 0, [serie()])).toBeUndefined()
   // Sem esforço algum, continua sendo 0 de verdade, não desconhecido.
   expect(caloriasDoTreino(undefined, 45, 0, [])).toBe(0)
+})
+
+test('carga fora do passo de 0,25 kg continua editável e reduzível', () => {
+  // Importação legada e backup antigo trazem cargas como 24,3 kg. Recusá-las em
+  // validarSerie prenderia o usuário num registro que ele não consegue nem
+  // corrigir, porque a validação roda antes de qualquer gravação.
+  expect(() => validarSerie(serie({ peso_digitado: 24.3, peso_total: 24.3 }))).not.toThrow()
+  expect(() => validarSerie(serie({ peso_digitado: 0.1, peso_total: 0.1 }))).not.toThrow()
+  // E a redução do drop set devolve carga montável, múltipla do passo.
+  expect(pesoReducao(24.3)).toBe(18)
+  expect(pesoReducao(24.3) % 0.25).toBe(0)
+  // O que ela continua recusando é carga impossível, não carga fora do passo.
+  expect(() => validarSerie(serie({ peso_digitado: -1 }))).toThrow('Confira a carga, a barra e as repetições da série.')
+  expect(() => validarSerie(serie({ peso_digitado: 2001 }))).toThrow('Confira a carga, a barra e as repetições da série.')
 })

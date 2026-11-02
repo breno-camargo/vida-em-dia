@@ -1,6 +1,6 @@
 import { formatarNomeFicha } from './fichas'
 import { banco, tabela } from './banco'
-import { criarRegistro } from './repositorio'
+import { criarRegistro, repositorio } from './repositorio'
 import type { Exercicio, SerieTreino, Treino, TreinoExercicio } from './modelos'
 import { dataLocal } from '../utilitarios/data'
 import { cargaTotal, validarSerie, caloriasDoTreino } from '../utilitarios/treino'
@@ -66,9 +66,22 @@ export async function montarExercicio(treino: Treino, ex: Exercicio, quantidade:
     // para total ficava preso, a coluna de carga não voltava a aparecer e o
     // volume do exercício era zero para sempre, sem saída pela interface.
     const modo = ex.modo_carga === 'peso_corporal' || !anterior?.modo_carga || anterior.modo_carga === 'peso_corporal' ? ex.modo_carga : anterior.modo_carga
-    const barra = anterior?.peso_barra ?? 0
+    // A barra é do CADASTRO, não da série anterior. O seletor "Peso da barra" do
+    // EditorExercicio e o texto "Por lado: o app soma os dois lados e o peso da
+    // barra" prometiam um valor que série nenhuma lia: Exercicio.peso_barra era
+    // escrito pela interface e nunca consumido, então toda primeira execução
+    // nascia com barra 0 e era preciso reabrir o seletor de CADA série para
+    // repetir o que já estava cadastrado. A série anterior segue com precedência
+    // — inclusive o 0 explícito, que em Serie.tsx significa "não somar barra" —
+    // porque ela registra a barra que a pessoa de fato usou. Fora do por lado a
+    // barra não entra na conta, e o cadastro só oferece o seletor nesse modo.
+    const barra = anterior?.peso_barra ?? (modo === 'por_lado' ? ex.peso_barra : 0)
     const peso = modo === 'peso_corporal' ? 0 : anterior?.peso_digitado ?? 0
-    return { ...criarRegistro(treino.user_id), treino_id: treino.id, exercicio_id: ex.id, numero_serie: indice + 1, tipo: 'normal', peso_digitado: peso, peso_total: cargaTotal(peso, modo, barra), repeticoes: anterior?.repeticoes ?? 10, recorde: false, modo_carga: modo, peso_barra: barra }
+    // Sem carga digitada não há carga a anunciar: somar só a barra aqui faria a
+    // série nascer declarando 20 kg que ninguém levantou. Ao concluir ou editar,
+    // cargaTotal volta a somar a barra, porque treinar só com a barra é carga de
+    // verdade. Série pendente não entra em volumeSeries, que exige concluida_em.
+    return { ...criarRegistro(treino.user_id), treino_id: treino.id, exercicio_id: ex.id, numero_serie: indice + 1, tipo: 'normal', peso_digitado: peso, peso_total: peso > 0 ? cargaTotal(peso, modo, barra) : 0, repeticoes: anterior?.repeticoes ?? 10, recorde: false, modo_carga: modo, peso_barra: barra }
   })
   await tabela('series_treino').bulkAdd(series)
 }
@@ -144,6 +157,48 @@ export async function iniciarTreino(ficha_id?: string, encerrarAtual: boolean | 
     return novo.id
   })
 }
+// A marca de recorde da série, extraída de concluirSerie porque a conclusão não é
+// o único momento em que ela pode mudar: editar uma série JÁ concluída recomputava
+// peso_total e deixava recorde como estava, então quem concluiu 100 kg e depois
+// corrigiu para 50 kg seguia com recorde: true gravado, sincronizado e dentro do
+// backup, numa série que não é recorde de nada. O recorte é o mesmo de sempre:
+// comparar com as séries concluídas de treinos FINALIZADOS mais as do treino em
+// andamento, e só marcar quando existe histórico de outro treino — a primeira vez
+// que um exercício é feito não é recorde.
+export async function recordeDaSerie(serie: SerieTreino, treino: Treino) {
+  if (serie.tipo === 'aquecimento') return false
+  // Ela própria fica fora: na conclusão ainda não está gravada como concluída, mas
+  // na edição está, e comparar a série com ela mesma nunca daria recorde nenhum.
+  const concluidas = (await tabela('series_treino').where('exercicio_id').equals(serie.exercicio_id).filter(s => !s.apagado_em && !!s.concluida_em).toArray()).filter(s => s.id !== serie.id)
+  const idsAnteriores = [...new Set(concluidas.filter(s => s.treino_id !== treino.id).map(s => s.treino_id))]
+  const anteriores = await tabela('treinos').bulkGet(idsAnteriores)
+  const finalizados = new Set(anteriores.filter(t => t && !!t.fim && !t.apagado_em).map(t => t!.id))
+  const anterioresSeries = concluidas.filter(s => finalizados.has(s.treino_id) || s.treino_id === treino.id)
+  if (!efetivas(anterioresSeries.filter(s => s.treino_id !== treino.id)).length) return false
+  const melhor = desempenho(anterioresSeries), atual = desempenho([serie])
+  return atual.pesoCorporal ? atual.reps > melhor.reps : atual.carga > melhor.carga || atual.rm > melhor.rm
+}
+// A gravação de uma série em andamento, trazida de ModoTreino.tsx para cá: ela
+// recomputa carga e recorde, e isso é regra de domínio, não de tela — enquanto
+// morava no componente não havia como testá-la sem renderizador de DOM, que este
+// projeto não tem.
+export async function salvarSerieDoTreino(dados: SerieTreino, treino_id: string) {
+  if (dados.concluida_em) validarSerie(dados)
+  await banco.transaction('rw', tabela('series_treino'), tabela('treinos'), async () => {
+    const atual = await tabela('series_treino').get(dados.id)
+    const sessao = await tabela('treinos').get(treino_id)
+    // O return silencioso deixava a alteração otimista de Serie.tsx na tela sem
+    // nada no banco: o valor mostrado não existia. Lançar é o que
+    // adicionarExercicio já faz, e Serie.tsx tem onde mostrar a mensagem.
+    if (sessao?.fim) throw new Error('O treino já foi finalizado.')
+    if (!atual || atual.apagado_em || (atual.concluida_em && !dados.concluida_em)) return
+    const serie = { ...dados, peso_total: cargaTotal(dados.peso_digitado, dados.modo_carga, dados.peso_barra) }
+    // A carga já era recomputada aqui; a marca de recorde, não. Corrigir para
+    // baixo uma série concluída deixava o recorde antigo gravado, sincronizado e
+    // no backup numa série que não é mais recorde. Série pendente nunca é recorde.
+    await repositorio('series_treino').salvar({ ...serie, recorde: serie.concluida_em && sessao ? await recordeDaSerie(serie, sessao) : false })
+  })
+}
 export async function concluirSerie(dados: SerieTreino) {
   validarSerie(dados)
   await banco.transaction('rw', tabela('series_treino'), tabela('treinos'), tabela('treino_exercicios'), async () => {
@@ -152,16 +207,8 @@ export async function concluirSerie(dados: SerieTreino) {
     if (!treino || treino.fim || !salva || salva.apagado_em) throw new Error('Esta série não está disponível.')
     if (salva.concluida_em) return
     const agora = new Date().toISOString()
-    const concluidas = await tabela('series_treino').where('exercicio_id').equals(dados.exercicio_id).filter(s => !s.apagado_em && !!s.concluida_em).toArray()
-    const idsAnteriores = [...new Set(concluidas.filter(s => s.treino_id !== treino.id).map(s => s.treino_id))]
-    const anteriores = await tabela('treinos').bulkGet(idsAnteriores)
-    const finalizados = new Set(anteriores.filter(t => t && !!t.fim && !t.apagado_em).map(t => t!.id))
-    const anterioresSeries = concluidas.filter(s => finalizados.has(s.treino_id) || s.treino_id === treino.id)
     const serie = { ...dados, peso_total: cargaTotal(dados.peso_digitado, dados.modo_carga, dados.peso_barra), concluida_em: agora, atualizado_em: agora }
-    const melhor = desempenho(anterioresSeries)
-    const atual = desempenho([serie])
-    const temHistorico = efetivas(anterioresSeries.filter(s => s.treino_id !== treino.id)).length > 0
-    serie.recorde = dados.tipo !== 'aquecimento' && temHistorico && (atual.pesoCorporal ? atual.reps > melhor.reps : atual.carga > melhor.carga || atual.rm > melhor.rm)
+    serie.recorde = await recordeDaSerie(serie, treino)
     await tabela('series_treino').put(serie)
     const pendentes = await tabela('series_treino').where('[treino_id+exercicio_id]').equals([dados.treino_id, dados.exercicio_id]).filter(s => !s.concluida_em && !s.apagado_em).count()
     const pendentesTreino = pendentes || await tabela('series_treino').where('treino_id').equals(dados.treino_id).filter(s => !s.concluida_em && !s.apagado_em).count()
