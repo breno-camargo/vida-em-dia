@@ -12,7 +12,7 @@ vi.mock('../src/hooks/useAmbiente',() => ({useAmbiente:() => ({online:true,insta
 vi.mock('../src/componentes/AvisosPwa',() => ({AvisosPwa:() => null}))
 vi.mock('../src/telas/Hoje',() => ({Hoje:() => null}))
 vi.mock('../src/telas/Treino',() => ({Treino:() => null}))
-import App from '../src/App'
+import App from './App'
 
 test('A10 regressão: restauração mostra estado neutro antes de decidir a tela',() => {
   const inicial = renderToStaticMarkup(<App />)

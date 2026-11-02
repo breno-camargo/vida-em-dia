@@ -1,4 +1,5 @@
-/* Gerado por revisao/gerar-paleta-clara.cjs: cobertura das cores fixas legadas. */
+/* Gerado por um script local de cobertura das cores fixas legadas, nunca versionado.
+   Editar este arquivo à mão é o caminho suportado hoje. */
 :root[data-tema=claro] .app {
     --borda-controle-legada-claro: #7c8d76;
 }

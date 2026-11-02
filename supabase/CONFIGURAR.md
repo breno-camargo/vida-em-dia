@@ -2,7 +2,7 @@
 
 # Configurar a etapa 8 no Supabase
 
-Para preparar o segundo projeto de produção, seguir [RUNBOOK-PRODUCAO.md](../revisao/RUNBOOK-PRODUCAO.md). Este guia histórico é de staging e não autoriza aplicação remota. O runtime atual exige o secret EXPECTED_PROJECT_REF por projeto; o antigo STAGING_PROJECT_REF não é utilizado.
+Para preparar outro projeto, o que ainda vale das notas de cabeçalhos e CSP está em [SEGURANCA-HEADERS.md](../SEGURANCA-HEADERS.md) — inclusive a regra de acrescentar a origem ao `connect-src` no mesmo commit. O runbook completo saiu da árvore em 01/11/2026 e está em `/Users/pedrogbraz/projects/app-breno/vida-em-dia-revisao-local-20261101/RUNBOOK-PRODUCAO.md`, fora do repositório. Este guia histórico é de staging e não autoriza aplicação remota. O runtime atual exige o secret EXPECTED_PROJECT_REF por projeto; o antigo STAGING_PROJECT_REF não é utilizado.
 
 Use primeiro o projeto novo do Vida em Dia para TESTES. O selo `main / PRODUCTION` do Supabase identifica a branch do banco; não significa que o app publicado já esteja conectado. Não aplicar SQL a um banco com dados de produção sem revisar antes.
 
@@ -59,7 +59,7 @@ Aplique inicialmente ao ambiente Preview/branch `test`. Faça novo deploy após 
 14. Em dois aparelhos de teste, criar atividade/medida no mesmo dia com IDs diferentes; conferir Revisar registros, escolher deste aparelho ou da conta e verificar um único registro ativo. Os valores recusados ficam como exclusão lógica no JSON. A tabela conflitante aguarda a decisão, enquanto as outras podem avançar; último sync não avança integralmente com pendências de revisão.
 15. Alterar local/remoto durante a revisão e confirmar recusa da decisão antiga. Interromper o envio após a escolha e retomar sem duplicar a data. Conferir também duas abas com Web Locks; navegador sem essa proteção recusa sincronização/importação antes da escrita.
 
-As correções de 16/10 acrescentam a versão 2 do IndexedDB de sincronização, com diagnósticos de conflito e pausa de restauração. A migração é local e preserva vínculo/fila/recibos existentes; não exige reaplicar SQL no Supabase. [Detalhes, evidências e limites](../revisao/CORRECOES.md).
+As correções de 16/10 acrescentam a versão 2 do IndexedDB de sincronização, com diagnósticos de conflito e pausa de restauração. A migração é local e preserva vínculo/fila/recibos existentes; não exige reaplicar SQL no Supabase. Detalhes, evidências e limites em `/Users/pedrogbraz/projects/app-breno/vida-em-dia-revisao-local-20261101/CORRECOES.md`, fora do repositório desde 01/11/2026.
 
 A fila e os recibos usam um segundo IndexedDB, versionado separadamente (`vida-em-dia-sincronizacao`). O banco principal e backups antigos continuam compatíveis. Ao sincronizar, a fila é reconstruída a partir dos dados locais, portanto uma gravação local permanece recuperável mesmo se o app fechar antes de enfileirar. Envio em lotes de 100; leitura paginada de 200 por ID, completa em cada ciclo para não perder registros atrasados por relógio/cursor. Configurações de sync automático, último backup e último sync são do aparelho. Dados com IDs distintos na mesma data exigem revisão em vez de exclusão automática. Biblioteca já usada em dois aparelhos independentes pode conter exercícios com nomes iguais e IDs distintos; a mesclagem não os trata como o mesmo exercício.
 

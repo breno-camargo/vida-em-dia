@@ -1,3 +1,47 @@
+## 01/11/2026 — rodada de correções de auditoria (branch `correcoes/auditoria-20261101`)
+
+Cinco etapas, sem push, sem merge em main, sem SQL remoto, só dados sintéticos.
+Nenhuma conta ou backup real do usuário foi usado. Validação final: typecheck 0,
+lint 0, **462 testes em 82 arquivos**, build 0.
+
+- **Etapa 1** `3682f7d` `522741d` `ba4bdc1` — dados do cliente, sincronização e backup.
+- **Etapa 2** `d5c2d2c` — migração SQL nova (`202611010001_correcoes_auditoria.sql`,
+  **não aplicada remotamente**) e Edge Functions.
+- **Etapa 3** `4fd2060` `ae472a4` — interface, acessibilidade e PWA. O foco inicial
+  dos painéis passou a usar `data-foco-inicial`: ler `[autofocus]` nunca funcionou,
+  porque o React não emite o atributo e o `focus()` do commit cai num `<dialog>`
+  ainda fechado. Esc tratado no `onKeyDown` porque o Chrome só honra
+  `preventDefault()` no evento `cancel` havendo ativação do usuário.
+- **Etapa 4** `9a60081` — lógica de domínio. Inclui as duas perdas permanentes de
+  dados: a cascata de eliminação levava histórico ativo, e importar o legado
+  substituía o perfil inteiro. Ver a mensagem do commit.
+- **Etapa 5** — configuração, CSP, documentação e saída de `revisao/` da árvore.
+
+### Pendente de decisão do usuário, deliberadamente não alterado
+
+- `treinos.ts` ignora `ex.peso_barra` na primeira execução, mas
+  `EditorExercicio.tsx` promete "o app soma os dois lados e o peso da barra", e
+  `treinos.test.ts` fixa o comportamento atual. Honrar o cadastro ou retirar o
+  campo e corrigir o texto — as duas saídas mexem no teste.
+- Natação: `comprimentos_piscina × piscina_metros` nunca vira distância.
+- `meta_treinos_semana` é declarada, validada e nunca lida por nenhuma tela.
+- `SerieTreino.recorde` é gravado e nunca lido, e não é recalculado quando a série
+  concluída é editada depois.
+- Exclusão de conta interrompida deixa `vida_em_dia_exclusao_conta` marcada e a
+  política `conta_ativa` bloqueia o acesso para sempre, sem recuperação a não ser
+  pela cascata de `auth.users`.
+- Desempenho conhecido, sem correção: `Evolucao.tsx` e `Cardio.tsx` são O(n²) por
+  sessão, e `purgarRemovidos` faz `toArray()` de toda tabela (inclusive blobs de
+  foto) numa transação `rw` no caminho crítico de `abrirIdentidade`.
+- Retenção usa o relógio do aparelho, sem âncora no servidor.
+
+### Pendente de operação, não de código
+
+- **CSP aplicada em configuração, não publicada.** Ver SEGURANCA-HEADERS.md: o que
+  foi verificado em navegador real, e o que continua sem homologação na Vercel.
+
+> **01/11/2026 — `revisao/` saiu da árvore.** Os caminhos `revisao/...` citados abaixo são históricos: os arquivos estão preservados em `/Users/pedrogbraz/projects/app-breno/vida-em-dia-revisao-local-20261101`, fora do repositório, e no histórico do git. Remover documentos num commit novo **não** os remove do histórico, então isto não é uma medida de privacidade retroativa. O que ainda vale das notas de cabeçalhos e CSP foi trazido para SEGURANCA-HEADERS.md, inclusive a CSP ter passado de Report-Only a aplicada e o que continua sem homologação na Vercel.
+
 > Nota atual em 26/10/2026: documento historico. Recursos publicados e proxima sequencia estao em [docs/PLANO.md](docs/PLANO.md) e [docs/TESTES-CONFIABILIDADE.md](docs/TESTES-CONFIABILIDADE.md). Agua e alimentacao ja foram publicadas. Produção usa o banco anteriormente aprovado pelo usuario; nao tratar a previa como isolamento de banco. Um Supabase separado para carga ainda precisa ser criado. As restricoes de publicacao e configuracoes abaixo pertencem as datas registradas e nao substituem o estado atual.
 
 # Retomada — 22/10/2026

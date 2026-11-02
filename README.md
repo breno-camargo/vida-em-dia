@@ -63,12 +63,17 @@ A pasta principal se chama **vida-em-dia**; o nome anterior vida-em-dia-novo-vis
 
 ### Conta e nuvem
 
-Sem configuração de Supabase, o uso local permanece disponivel. Para habilitar conta e sincronização, copie .env.example para .env.local e preencha com os dados do seu projeto:
+O app ja vem apontado para o projeto Supabase publicado, em `src/sincronizacao/projetoSupabase.ts`, então conta e sincronização funcionam sem configurar nada. Para usar outro projeto, copie .env.example para .env.local e preencha:
 
 ~~~env
 VITE_SUPABASE_URL=https://seu-projeto.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=sua_chave_publica
+# VITE_SEM_BACKEND=1   # constroi sem nuvem: so o perfil deste aparelho
 ~~~
+
+Para construir o app **sem nuvem nenhuma** — sem tela de login, apenas o perfil deste aparelho —, use `VITE_SEM_BACKEND=1`.
+
+Ao apontar um ambiente para outro projeto Supabase, acrescente a origem ao `connect-src` do vercel.json no mesmo commit: a CSP e aplicada, e uma origem ausente bloqueia login e sincronização sem mensagem na tela. `npm run build` falha quando as duas coisas divergem. Ver [SEGURANCA-HEADERS.md](SEGURANCA-HEADERS.md).
 
 Variaveis VITE_ sao expostas ao navegador: nunca coloque service_role, senhas ou segredos nelas. Nao versione .env.local. A configuração do backend, migrações e funções esta em [supabase/](supabase/).
 
@@ -81,7 +86,7 @@ npm test
 npm run build
 ~~~
 
-Em **26/10/2026**, a entrega de alimentação passou em **322 testes, 56 arquivos**, tipagem, lint e build. O badge no topo mostra a situacao atual do CI; esta contagem e um registro datado, não uma garantia permanente. Conferencias de interface com Playwright foram feitas separadamente, com dados sinteticos.
+Em **01/11/2026**, a rodada de correções de auditoria passou em **462 testes, 82 arquivos**, tipagem, lint e build (registro anterior: 322 testes em 56 arquivos, em 26/10/2026). O badge no topo mostra a situacao atual do CI; esta contagem e um registro datado, não uma garantia permanente. Conferencias de interface com Playwright foram feitas separadamente, com dados sinteticos.
 
 A main e protegida: mudancas entram por pull request e check verificar aprovado. Prévia e produção sao publicacoes distintas.
 
@@ -106,6 +111,7 @@ vida-em-dia/
   src/hooks/          Comportamentos reutilizaveis
   src/sincronizacao/  Autenticacao, fila e conciliacao
   src/telas/          Hoje, Treino, Comida, Medidas e Evolucao
+  scripts/            Verificacoes de configuracao rodadas no build
   src/utilitarios/    Funcoes de apoio
   supabase/           Migracoes, funcoes e configuracao do backend
 ~~~
