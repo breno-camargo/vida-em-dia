@@ -9,7 +9,7 @@ import { SelecionarNumero } from './SelecionarNumero'
 import { SelecionarData } from './SelecionarData'
 import { Painel } from './Painel'
 import { useConfirmacao } from '../hooks/useConfirmacao'
-const metas = [['meta_passos_util','Passos · dias úteis','passos',200000],['meta_passos_fds_feriado','Passos · fins de semana/feriados','passos',200000],['meta_calorias_gastas_util','Calorias gastas · dias úteis','kcal',20000],['meta_calorias_gastas_fds_feriado','Calorias gastas · fins de semana/feriados','kcal',20000],['meta_cardio_min_semana','Cardio por semana','min',10080],['fator_calorias_cardio','Ajuste das calorias de cardio','%',200]] as const
+const metas = [['meta_passos_util','Passos · dias úteis','passos',200000],['meta_passos_fds_feriado','Passos · fins de semana/feriados','passos',200000],['meta_calorias_gastas_util','Calorias gastas · dias úteis','kcal',20000],['meta_calorias_gastas_fds_feriado','Calorias gastas · fins de semana/feriados','kcal',20000],['meta_cardio_min_semana','Cardio por semana','min',10080],['meta_treinos_semana','Treinos por semana','treinos',14],['fator_calorias_cardio','Ajuste das calorias de cardio','%',200]] as const
 type Campo=typeof metas[number][0]
 export function ConfigurarAtividade(){
  const formularioFeriado=useId()

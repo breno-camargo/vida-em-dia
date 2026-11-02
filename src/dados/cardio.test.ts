@@ -5,7 +5,8 @@ import { banco, tabela } from './banco'
 import { iniciarBanco } from './configuracoes'
 import { criarRegistro, repositorio } from './repositorio'
 import { camposDaModalidade } from './detalhesCardio'
-import { caloriasCardio, novoCardio, salvarCardio, velocidadeCardio, ritmoCardio, gastoDoDia, recordesCardio, tiposCardio, modoGastoDoDia, totalParcialDoDia, limparCamposDeOutraModalidade } from './cardio'
+import { caloriasCardio, novoCardio, salvarCardio, velocidadeCardio, ritmoCardio, gastoDoDia, recordesCardio, recordesCardioDaLista, distanciaDaPiscina, tiposCardio, modoGastoDoDia, totalParcialDoDia, limparCamposDeOutraModalidade } from './cardio'
+import type { CardioSessao } from './modelos'
 import { feriadosNacionais, iniciarFeriados, salvarAtividade, salvarFormularioAtividade, tipoDia } from './atividade'
 import { salvarMedida } from './medidas'
 import { iniciarBiblioteca } from './biblioteca'
@@ -387,4 +388,71 @@ test('o resumo do dia formata distância pelo mesmo utilitário da tela Cardio',
  const fonte=readFileSync(new URL('../componentes/ResumoCardioDia.tsx',import.meta.url),'utf8')
  expect(fonte).toContain('formatarDistanciaCardio(s.distancia_km)')
  expect(fonte).not.toContain('distancia_km.toLocaleString')
+})
+test('natação por piscina vira distância em km sem apagar os comprimentos informados',async()=>{
+ const natacao={...novoCardio('natacao'),data:'2026-01-05',duracao_minutos:30,comprimentos_piscina:40,piscina_metros:25}
+ await salvarCardio(natacao)
+ const salva=(await tabela('cardio_sessoes').get(natacao.id))!
+ expect(salva.distancia_km).toBe(1)
+ // Os campos de piscina continuam gravados: o usuário informou em comprimentos.
+ expect(salva).toMatchObject({comprimentos_piscina:40,piscina_metros:25})
+ expect(velocidadeCardio(salva)).toBe(2)
+ expect(ritmoCardio(salva)).toBe('30:00 min/km')
+ // Distância informada à mão tem precedência e não pode ser sobrescrita.
+ await salvarCardio({...natacao,id:'manual',distancia_km:1.5})
+ expect((await tabela('cardio_sessoes').get('manual'))?.distancia_km).toBe(1.5)
+ // Com só um dos dois campos não há produto: nada a derivar.
+ const meio={...novoCardio('natacao'),data:'2026-01-05',duracao_minutos:30,comprimentos_piscina:40}
+ await salvarCardio(meio)
+ expect((await tabela('cardio_sessoes').get(meio.id))?.distancia_km).toBeUndefined()
+ // Campos de piscina vindos de um backup editado à mão não viram distância numa
+ // modalidade que não é natação.
+ const corrida={...novoCardio('corrida'),data:'2026-01-05',duracao_minutos:30,comprimentos_piscina:40,piscina_metros:25}
+ await salvarCardio(corrida)
+ expect((await tabela('cardio_sessoes').get(corrida.id))?.distancia_km).toBeUndefined()
+ expect(distanciaDaPiscina({tipo:'natacao',comprimentos_piscina:33,piscina_metros:33.3})).toBe(1.099)
+ expect(distanciaDaPiscina({tipo:'boxe',comprimentos_piscina:40,piscina_metros:25})).toBeUndefined()
+ expect(distanciaDaPiscina({tipo:'natacao'})).toBeUndefined()
+})
+// Conjunto sintético com empate exato de (data, criado_em), sessão apagada, tipos
+// misturados e sessões sem distância: é o que separa a passada única do original.
+const listaRecordes=():CardioSessao[]=>{
+ const s=(id:string,tipo:CardioSessao['tipo'],data:string,criado_em:string,duracao_minutos:number,distancia_km?:number,apagado_em?:string)=>({...novoCardio(tipo),id,data,criado_em,duracao_minutos,distancia_km,apagado_em:apagado_em??null})
+ return [
+  s('c1','corrida','2026-01-01','2026-01-01T10:00:00Z',30,5),
+  s('c2','corrida','2026-01-01','2026-01-01T10:00:00Z',40,8),
+  s('c3','corrida','2026-01-02','2026-01-02T09:00:00Z',35,7),
+  s('c4','corrida','2026-01-03','2026-01-03T09:00:00Z',50,10,'agora'),
+  s('c5','corrida','2026-01-04','2026-01-04T09:00:00Z',45,10),
+  s('c6','corrida','2026-01-05','2026-01-05T09:00:00Z',60),
+  s('c7','corrida','2026-01-06','2026-01-06T09:00:00Z',10,3),
+  s('e1','esteira','2026-01-01','2026-01-01T08:00:00Z',20),
+  s('e2','esteira','2026-01-02','2026-01-02T08:00:00Z',25,4),
+  s('n1','natacao','2026-01-01','2026-01-01T07:00:00Z',30),
+  s('n2','natacao','2026-01-01','2026-01-01T11:00:00Z',30),
+ ]
+}
+test('recordes de toda a lista numa passada só equivalem a recordesCardio sessão por sessão',()=>{
+ const lista=listaRecordes()
+ const mapa=recordesCardioDaLista(lista)
+ for(const s of lista) expect([s.id,mapa.get(s.id)]).toEqual([s.id,recordesCardio(s,lista)])
+ // Ancora o conteúdo esperado para o teste não passar com as duas implementações
+ // igualmente quebradas.
+ expect(mapa.get('c1')).toEqual([])
+ expect(mapa.get('c2')).toEqual([])
+ expect(mapa.get('c3')).toEqual([])
+ expect(mapa.get('c4')).toEqual(['Maior duração','Maior distância'])
+ expect(mapa.get('c5')).toEqual(['Maior duração','Maior distância','Melhor ritmo'])
+ expect(mapa.get('c6')).toEqual(['Maior duração'])
+ expect(mapa.get('c7')).toEqual(['Melhor ritmo'])
+ expect(mapa.get('e2')).toEqual(['Maior duração'])
+ expect(mapa.get('n2')).toEqual([])
+ expect(recordesCardioDaLista([])).toEqual(new Map())
+})
+test('a tela Cardio calcula recordes e vínculo de treino fora do map',()=>{
+ const fonte=readFileSync(new URL('../telas/Cardio.tsx',import.meta.url),'utf8')
+ expect(fonte).toContain('recordesCardioDaLista(dados?.sessoes??[])')
+ expect(fonte).not.toContain('recordesCardio(s,dados.sessoes)')
+ expect(fonte).toContain('treinosPorId.get(s.treino_id)')
+ expect(fonte).not.toContain('dados.treinos.find(')
 })

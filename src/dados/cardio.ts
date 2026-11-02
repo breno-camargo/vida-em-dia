@@ -30,8 +30,22 @@ export async function salvarCardio(entrada: CardioSessao) {
     const peso = pesos.at(-1)?.peso
     const met = mets[s.tipo]
     const calorias_estimadas = s.calorias_informadas !== undefined ? undefined : peso && met !== undefined ? Math.round(met * peso * s.duracao_minutos / 60) : undefined
-    await tabela('cardio_sessoes').put({ ...s, calorias_estimadas, atualizado_em: new Date().toISOString() })
+    await tabela('cardio_sessoes').put({ ...s, distancia_km: s.distancia_km ?? distanciaDaPiscina(s), calorias_estimadas, atualizado_em: new Date().toISOString() })
   })
+}
+// Natação informada por piscina ficava sem distância nenhuma: comprimentos e
+// comprimento da piscina eram gravados, mas o produto nunca virava quilômetros, e
+// a tela mostrava "Distância: —", velocidade e ritmo vazios e não somava nada no
+// total de distância da semana. Só deriva onde a modalidade realmente tem os dois
+// campos de piscina (um backup editado à mão pode trazê-los numa corrida), e a
+// distância informada à mão continua mandando — por isso o ?? no chamador.
+export function distanciaDaPiscina(s: Pick<CardioSessao,'tipo' | 'comprimentos_piscina' | 'piscina_metros'>) {
+  const permitidos = camposDaModalidade(s.tipo)
+  if (!permitidos.includes('comprimentos_piscina') || !permitidos.includes('piscina_metros') || !permitidos.includes('distancia_km')) return undefined
+  if (!s.comprimentos_piscina || !s.piscina_metros) return undefined
+  // Arredondar no metro evita 0,2330999999 vindo do binário e casa com a precisão
+  // que o usuário pode informar nos dois campos.
+  return Math.round(s.comprimentos_piscina * s.piscina_metros) / 1000
 }
 export function novoCardio(tipo: CardioSessao['tipo'] = 'esteira', treino_id?: string, data = dataMedida()): CardioSessao { return { ...criarRegistro(), tipo, data, treino_id, duracao_minutos: 0, observacao: '' } }
 // O modo vigente no dia em que o registro foi gravado manda sobre a configuração
@@ -82,4 +96,50 @@ export function recordesCardio(s: CardioSessao, anteriores: CardioSessao[]) {
     if (s.duracao_minutos / s.distancia_km < Math.min(...distancias.map(a => a.duracao_minutos / a.distancia_km!))) recordes.push('Melhor ritmo')
   }
   return recordes
+}
+// recordesCardio é O(n) por sessão: chamada dentro do map da tela Cardio varria a
+// lista inteira uma vez por linha, ~640 mil comparações com 800 sessões, a cada
+// tecla do filtro e a cada mutação do Dexie. Aqui uma única passada por tipo,
+// ordenada por (data, criado_em), acumula os melhores valores e devolve o mesmo
+// resultado que recordesCardio daria sessão por sessão.
+export function recordesCardioDaLista(sessoes: CardioSessao[]) {
+  const porTipo = new Map<TipoCardio, CardioSessao[]>()
+  for (const s of sessoes) { const lista = porTipo.get(s.tipo); if (lista) lista.push(s); else porTipo.set(s.tipo, [s]) }
+  const mapa = new Map<string, string[]>()
+  for (const lista of porTipo.values()) {
+    const ordenada = [...lista].sort((a,b) => a.data < b.data ? -1 : a.data > b.data ? 1 : a.criado_em < b.criado_em ? -1 : a.criado_em > b.criado_em ? 1 : 0)
+    let anteriores = 0, maiorDuracao = -Infinity, comDistancia = 0, maiorDistancia = -Infinity, melhorRitmo = Infinity
+    for (let i = 0; i < ordenada.length;) {
+      // Empate exato de (data, criado_em) não é "anterior" em nenhuma das direções:
+      // o bloco inteiro é avaliado antes de qualquer um dele entrar na acumulação.
+      let fim = i + 1
+      while (fim < ordenada.length && ordenada[fim].data === ordenada[i].data && ordenada[fim].criado_em === ordenada[i].criado_em) fim++
+      for (let k = i; k < fim; k++) {
+        const s = ordenada[k]
+        const recordes: string[] = []
+        if (anteriores) {
+          if (s.duracao_minutos > maiorDuracao) recordes.push('Maior duração')
+          if (s.distancia_km && comDistancia) {
+            if (s.distancia_km > maiorDistancia) recordes.push('Maior distância')
+            if (s.duracao_minutos / s.distancia_km < melhorRitmo) recordes.push('Melhor ritmo')
+          }
+        }
+        mapa.set(s.id, recordes)
+      }
+      for (let k = i; k < fim; k++) {
+        const a = ordenada[k]
+        if (a.apagado_em) continue
+        anteriores++
+        if (a.duracao_minutos > maiorDuracao) maiorDuracao = a.duracao_minutos
+        if (a.distancia_km && a.distancia_km > 0) {
+          comDistancia++
+          if (a.distancia_km > maiorDistancia) maiorDistancia = a.distancia_km
+          const ritmo = a.duracao_minutos / a.distancia_km
+          if (ritmo < melhorRitmo) melhorRitmo = ritmo
+        }
+      }
+      i = fim
+    }
+  }
+  return mapa
 }
