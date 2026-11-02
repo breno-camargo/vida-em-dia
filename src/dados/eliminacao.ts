@@ -42,11 +42,50 @@ export async function eliminarRegistro(nome:string,id:string,confirmado:boolean)
  if(!tabelasDados().some(t=>t.name===nome))throw new Error('Tabela inválida.')
  return comExclusaoSync(()=>banco.transaction('rw',banco.tables,()=>eliminarNaTransacao(nome,id)))
 }
+// Roda no caminho de abertura do app, a cada abertura. A varredura antiga fazia
+// toArray() em TODAS as tabelas de dados, inclusive fotos: cada blob guardado no
+// aparelho era carregado para a memória para descobrir que a linha nem estava
+// removida — e isso dentro de uma transação rw sobre todas as tabelas, que fica
+// aberta até o fim da conta. Com algumas centenas de fotos a primeira tela
+// esperava a travessia inteira. O índice apagado_em existe em toda tabela de
+// dados (base em banco.ts) e, por ser chave nula na linha ativa, o IndexedDB a
+// deixa fora do índice: 'above(\'\')' devolve só o que foi removido. A comparação
+// de prazo segue numérica, não lexicográfica, porque uma data gravada com fuso em
+// vez de Z passaria na ordem do índice e erraria na do calendário.
+// A purga é a única operação irreversível que o app faz sozinho, e ela confia no
+// relógio do aparelho. Relógio adiantado — bateria da placa gasta, data mexida à
+// mão para contornar outra coisa — eliminava, já na primeira abertura, TODO item
+// removido: sem Desfazer, com o hook do banco recusando qualquer conserto depois
+// e com o tombstone subindo para a nuvem e destruindo a cópia do servidor. Offline
+// não existe hora certa para consultar, mas existe teto para o estrago: o relógio
+// efetivo da purga é o relógio que o app JÁ havia tomado por bom na abertura
+// anterior, e a marca só então anda, no máximo uma janela de retenção por
+// abertura. Um salto portanto nunca vale na abertura em que aparece: precisa
+// sobreviver a outras, com tempo para o NTP ou o usuário corrigirem a data, que é
+// como esse defeito termina na prática. O preço é retenção de 30 dias mais o
+// intervalo entre duas aberturas, e para quem passou meses fora não há atraso
+// nenhum: as remoções realmente antigas vencem na primeira abertura. A marca fica
+// em controle — tabela local por identidade, que não sincroniza nem entra no
+// backup — porque ela testemunha ESTE aparelho, e nunca retrocede: relógio
+// atrasado também não serve de referência para purgar mais. A primeira abertura
+// depois desta versão ainda não tem marca e segue com o relógio cru, como antes.
+const CHAVE_RELOGIO='relogio_retencao'
+export async function relogioRetencao(agora=Date.now()) {
+ const guardado=Number((await banco.table('controle').get(CHAVE_RELOGIO))?.valor)
+ const marca=Number.isFinite(guardado)?guardado:agora
+ await banco.table('controle').put({chave:CHAVE_RELOGIO,valor:Math.max(marca,Math.min(agora,marca+RETENCAO_REMOVIDOS_DIAS*86400000))})
+ return Math.min(agora,marca)
+}
 export async function purgarRemovidos(agora=Date.now()) {
+ const limite=await relogioRetencao(agora)-RETENCAO_REMOVIDOS_DIAS*86400000,vencidos:[string,string][]=[]
+ for(const t of tabelasDados().filter(t=>t.name!=='configuracoes'))for(const r of await t.where('apagado_em').above('').toArray()){
+  if((!r.user_id||r.user_id===identidadeAtual())&&!eliminado(r)&&r.apagado_em&&Date.parse(r.apagado_em)<=limite)vencidos.push([t.name,r.id])
+ }
+ // Nada vencido é o caso de quase toda abertura. Não vale abrir uma transação de
+ // escrita sobre todas as tabelas, com o lock de exclusão, só para constatar isso.
+ if(!vencidos.length)return
  return comExclusaoSync(()=>banco.transaction('rw',banco.tables,async()=>{
-  for(const t of tabelasDados().filter(t=>t.name!=='configuracoes'))for(const r of await t.toArray()){
-   if((!r.user_id||r.user_id===identidadeAtual())&&!eliminado(r)&&r.apagado_em&&Date.parse(r.apagado_em)<=agora-RETENCAO_REMOVIDOS_DIAS*86400000)await eliminarNaTransacao(t.name,r.id,new Date(agora).toISOString())
-  }
+  for(const[nome,id]of vencidos)await eliminarNaTransacao(nome,id,new Date(agora).toISOString())
  }))
 }
 export async function processarRemocoesStorage(usuario:string,remover:(caminho:string)=>Promise<void>) {

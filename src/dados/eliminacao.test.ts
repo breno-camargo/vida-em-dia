@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { abrirIdentidade, banco, tabela, criarBancoIdentidade } from './banco'
 import { iniciarBanco } from './configuracoes'
 import { criarRegistro } from './repositorio'
-import { eliminarRegistro, processarRemocoesStorage, purgarRemovidos } from './eliminacao'
+import { RETENCAO_REMOVIDOS_DIAS } from './retencao'
+import { eliminarRegistro, processarRemocoesStorage, purgarRemovidos, relogioRetencao } from './eliminacao'
 import { exportarBackup, importarBackup } from './backup'
 import { executarSync, nomesSync, vincular, type Remoto, type Transporte } from '../sincronizacao/motor'
 const usuario='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -152,4 +153,82 @@ test('remover o treino do histórico e purgar elimina as séries, mas não o car
  const cardio=await banco.table('cardio_sessoes').get('cardio-vinculado')
  expect(cardio.eliminado_em).toBeUndefined()
  expect(cardio.duracao_minutos).toBe(20)
+})
+
+test('a purga não varre tabela inteira e não abre transação de escrita sem nada vencido',async()=>{
+ const agora=Date.parse('2026-10-21T12:00:00Z')
+ // Fotos com blob são o caso que doía: a varredura antiga carregava cada blob do
+ // aparelho para a memória, por tabela, em cada abertura do app.
+ await tabela('fotos').bulkPut(Array.from({length:40},(_,n)=>({...criarRegistro(usuario),id:'f'+n,arquivo:new Blob(['x'.repeat(2048)]),tipo:'progresso' as const,data:'2026-10-01',angulo:'frente' as const,tamanho_bytes:2048})))
+ await tabela('fichas').put({...criarRegistro(usuario),id:'recente',nome:'Teste',ordem:1,apagado_em:new Date(agora-29*86400000).toISOString()})
+ // Todas as tabelas desta instância compartilham o protótipo: espionar um alcança a varredura de qualquer tabela.
+ const varredura=vi.spyOn(Object.getPrototypeOf(tabela('fotos')) as {toArray:()=>Promise<unknown[]>},'toArray')
+ const escrita=vi.spyOn(banco,'transaction')
+ try{
+  await purgarRemovidos(agora)
+  // Nenhuma leitura de tabela inteira: só o índice apagado_em, que no IndexedDB
+  // não indexa linha ativa.
+  expect(varredura).not.toHaveBeenCalled()
+  // E nada vencido significa nada a escrever: a transação rw sobre todas as
+  // tabelas, com o lock de exclusão, não pode ser aberta à toa na abertura do app.
+  expect(escrita).not.toHaveBeenCalled()
+  // Com algo vencido, a purga volta a escrever e elimina de verdade.
+  await tabela('fichas').put({...criarRegistro(usuario),id:'vence',nome:'Teste',ordem:2,apagado_em:new Date(agora-31*86400000).toISOString()})
+  await purgarRemovidos(agora)
+  expect(escrita).toHaveBeenCalled()
+  expect((await tabela('fichas').get('vence'))?.nome).toBeUndefined()
+  expect((await tabela('fichas').get('recente'))?.nome).toBe('Teste')
+  expect(await tabela('fotos').count()).toBe(40)
+ }finally{varredura.mockRestore();escrita.mockRestore()}
+})
+test('remoção em data fora do formato de toISOString ainda vence no prazo',async()=>{
+ const agora=Date.parse('2026-10-21T12:00:00Z')
+ // Importação legada, backup antigo e servidor podem gravar a data sem os
+ // milissegundos ou com deslocamento em vez de Z. O índice apagado_em serve para
+ // DESCARTAR a linha ativa, não para medir prazo: na ordem lexicográfica,
+ // '2026-09-21T12:00:00Z' vem DEPOIS de '2026-09-21T12:00:00.000Z' (o 'Z' é maior
+ // que o '.'), e um recorte por faixa de índice perderia para sempre uma remoção
+ // que pelo calendário vence no milissegundo exato. Daí a comparação numérica.
+ await tabela('fichas').put({...criarRegistro(usuario),id:'sem-ms',nome:'Teste',ordem:1,apagado_em:'2026-09-21T12:00:00Z'})
+ await tabela('fichas').put({...criarRegistro(usuario),id:'fuso',nome:'Teste',ordem:2,apagado_em:'2026-09-22T01:00:00+14:00'})
+ expect(Date.parse('2026-09-21T12:00:00Z')).toBe(agora-30*86400000)
+ await purgarRemovidos(agora)
+ expect((await tabela('fichas').get('sem-ms'))?.nome).toBeUndefined()
+ expect((await tabela('fichas').get('fuso'))?.nome).toBeUndefined()
+})
+
+test('o relógio da retenção não avança mais de uma janela por abertura',async()=>{
+ const agora=Date.parse('2026-10-21T12:00:00Z'),dia=86400000
+ // Remoção de cinco dias: dentro do prazo, nada deveria alcançá-la.
+ await tabela('fichas').put({...criarRegistro(usuario),id:'recente',nome:'Teste',ordem:1,apagado_em:new Date(agora-5*dia).toISOString()})
+ await tabela('fichas').put({...criarRegistro(usuario),id:'antiga',nome:'Teste',ordem:2,apagado_em:new Date(agora-40*dia).toISOString()})
+ // Abertura normal: a marca é semeada e a purga é a de sempre.
+ await purgarRemovidos(agora)
+ expect((await tabela('fichas').get('antiga'))?.nome).toBeUndefined()
+ expect((await tabela('fichas').get('recente'))?.nome).toBe('Teste')
+ // Agora o relógio do aparelho salta dez anos. Sem o teto, esta abertura eliminava
+ // a remoção de cinco dias — e toda remoção recente — de uma vez, sem Desfazer.
+ await purgarRemovidos(agora+3650*dia)
+ expect((await tabela('fichas').get('recente'))?.nome).toBe('Teste')
+ // E o relógio corrigido volta a valer na abertura seguinte: a marca é teto, não
+ // referência.
+ expect(await relogioRetencao(agora)).toBe(agora)
+})
+test('quem passou meses sem abrir não perde a purga do que de fato venceu',async()=>{
+ const agora=Date.parse('2026-10-21T12:00:00Z'),dia=86400000
+ await purgarRemovidos(agora)
+ await tabela('fichas').put({...criarRegistro(usuario),id:'velha',nome:'Teste',ordem:1,apagado_em:new Date(agora-40*dia).toISOString()})
+ // Noventa dias depois, numa única abertura: o teto protege o recente, não atrasa
+ // o que já passou dos 30 dias pelo relógio da abertura anterior.
+ await purgarRemovidos(agora+90*dia)
+ expect((await tabela('fichas').get('velha'))?.nome).toBeUndefined()
+ // E a marca andou uma janela, de onde a abertura seguinte continua.
+ expect(await relogioRetencao(agora+90*dia)).toBe(agora+RETENCAO_REMOVIDOS_DIAS*dia)
+})
+test('relógio atrasado não retrocede a marca da retenção',async()=>{
+ const agora=Date.parse('2026-10-21T12:00:00Z'),dia=86400000
+ await relogioRetencao(agora)
+ // Relógio volta um ano: ele serve de teto, nunca de referência para purgar mais.
+ expect(await relogioRetencao(agora-365*dia)).toBe(agora-365*dia)
+ expect(await relogioRetencao(agora)).toBe(agora)
 })

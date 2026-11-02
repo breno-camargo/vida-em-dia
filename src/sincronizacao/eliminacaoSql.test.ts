@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import base from '../../supabase/migrations/202610140001_conta_sincronizacao.sql?raw'
 import sql from '../../supabase/migrations/202610210001_eliminacao.sql?raw'
 import correcoes from '../../supabase/migrations/202611010001_correcoes_auditoria.sql?raw'
+import cancelar from '../../supabase/migrations/202611010002_cancelar_exclusao.sql?raw'
 import verificacao from '../../supabase/verificacao/checagem_seguranca.sql?raw'
 import { RETENCAO_REMOVIDOS_DIAS } from '../dados/retencao'
 import { abrirIdentidade, banco, tabela } from '../dados/banco'
@@ -19,7 +20,7 @@ beforeAll(async()=>{
  grant usage on schema public,auth,storage to anon,authenticated,service_role;grant execute on function auth.uid() to anon,authenticated,service_role;
  create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
  create table storage.objects(id text,bucket_id text,name text);create function storage.foldername(text) returns text[] language sql immutable as $$select string_to_array($1,'/')$$;`)
- await pg.exec(base);await pg.exec(sql);await pg.exec(correcoes)
+ await pg.exec(base);await pg.exec(sql);await pg.exec(correcoes);await pg.exec(cancelar)
  await pg.exec('grant all on all tables in schema public to service_role')
 },30000)
 afterAll(()=>pg.close())
@@ -145,4 +146,33 @@ test('a tolerância do servidor é a mesma do cliente',async()=>{
  const ms=(await pg.query<{ms:number}>('select extract(epoch from public.vida_em_dia_tolerancia_relogio())*1000 as ms')).rows[0].ms
  const fonte=await import('./motor.ts?raw').then(m=>m.default as string)
  expect(Number(/TOLERANCIA_RELOGIO_MS=(\d+)/.exec(fonte)![1])).toBe(Number(ms))
+})
+
+// Contas próprias: testes anteriores deste arquivo apagam a e b de auth.users.
+const c='33333333-3333-4333-8333-333333333333',d='44444444-4444-4444-8444-444444444444'
+test('exclusão interrompida antes de destruir nada pode ser cancelada, e só por service_role',async()=>{
+ await pg.exec('reset role');await pg.query('insert into auth.users values($1),($2) on conflict do nothing',[c,d])
+ await entrar(c);await enviar('antes-da-exclusao',c)
+ // handlers.ts marca a etapa ANTES de apagar: nesta linha nada foi destruído e a
+ // conta já está trancada pela política restritiva conta_ativa.
+ await entrar(c,'service_role');await pg.query("insert into public.vida_em_dia_exclusao_conta(user_id,etapa) values($1,'storage')",[c])
+ await entrar(c)
+ expect((await pg.query('select * from public.fichas')).rows).toHaveLength(0)
+ // Nem o próprio dono pode destravar: a tranca é deliberada e a tabela não tem política.
+ await expect(pg.query('select public.vida_em_dia_cancelar_exclusao($1)',[c])).rejects.toThrow()
+ await entrar(c,'service_role')
+ expect((await pg.query<{etapa:string}>('select public.vida_em_dia_cancelar_exclusao($1) as etapa',[c])).rows[0].etapa).toBe('storage')
+ await entrar(c)
+ expect((await pg.query<{id:string}>('select id from public.fichas')).rows[0].id).toBe('antes-da-exclusao')
+ // Sem exclusão em curso a função não inventa recuperação nenhuma.
+ await entrar(c,'service_role')
+ expect((await pg.query<{etapa:string|null}>('select public.vida_em_dia_cancelar_exclusao($1) as etapa',[c])).rows[0].etapa).toBe(null)
+})
+test('exclusão que já apagou dados só é cancelada com confirmação explícita',async()=>{
+ await entrar(b,'service_role');await pg.query("insert into public.vida_em_dia_exclusao_conta(user_id,etapa) values($1,'dados')",[d])
+ // Destravar em silêncio uma conta com linhas pela metade esconderia destruição real.
+ await expect(pg.query('select public.vida_em_dia_cancelar_exclusao($1)',[d])).rejects.toThrow(/etapa dados/)
+ expect((await pg.query<{etapa:string}>('select public.vida_em_dia_cancelar_exclusao($1,true) as etapa',[d])).rows[0].etapa).toBe('dados')
+ expect((await pg.query('select * from public.vida_em_dia_exclusao_conta where user_id=$1',[d])).rows).toHaveLength(0)
+ expect((await pg.query('select * from public.vida_em_dia_tentativas_exclusao where user_id=$1',[d])).rows).toHaveLength(0)
 })
