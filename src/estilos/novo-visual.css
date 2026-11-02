@@ -432,6 +432,10 @@ button,input,textarea,select { font: inherit; }
 .app .comida-refeicao[open] > summary svg { transform: rotate(180deg); }
 .app .comida-total-refeicao { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--visual-borda); }
 .app .comida-total-refeicao .comida-macros { margin: 12px 0 0; padding: 0; border: 0; }
+/* O total da refeição zera a margem de baixo da grade, e index.css reseta p para
+   margin 0: o aviso de total parcial nascia colado nos números. A grade do resumo
+   do dia mantém o margin-block da regra geral e já tinha o respiro. */
+.app .comida-total-refeicao .comida-macros + .nota-resumo { margin: 12px 0 0; }
 
 .app .comida-refeicao .comida-item { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
 .app .comida-refeicao .comida-acoes-alimento { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }

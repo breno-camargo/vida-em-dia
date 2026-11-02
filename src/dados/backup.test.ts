@@ -164,3 +164,43 @@ test('restaure foto grande byte a byte, atravessando o bloco do decodificador',a
  expect(voltou.length).toBe(cru.length)
  expect(Array.from(voltou)).toEqual(Array.from(cru))
 })
+
+// --- Regressão: backup de versão anterior aos campos do perfil era recusado inteiro ---
+// Os campos conferidos aqui nasceram depois do primeiro formato de perfil; um
+// arquivo gravado antes deles não os tem e o usuário não conseguia restaurar o
+// próprio backup. Os valores esperados são os padrões de iniciarBanco.
+const camposNovosDoPerfil=['meta_treinos_semana','modo_calorias_gastas','prompt_ia_modelo','fator_calorias_cardio','meta_agua_ml','sync_automatico','meta_kcal_util','meta_kcal_fds_feriado','meta_calorias_gastas_util','meta_calorias_gastas_fds_feriado','meta_passos_util','meta_passos_fds_feriado'] as const
+const perfilAntigo=async()=>{
+ const b=JSON.parse(JSON.stringify(await exportarBackup(false)))
+ for(const campo of camposNovosDoPerfil)delete b.tabelas.configuracoes[0][campo]
+ return b
+}
+test.each(['substituir','mesclar']as const)('restaure perfil de versão anterior completando os padrões (%s)',async modo=>{
+ const b=await perfilAntigo()
+ // Em mesclar o arquivo só entra se vencer o LWW; sem isso o teste não provaria nada.
+ if(modo==='mesclar')b.tabelas.configuracoes[0].atualizado_em='2999-01-01T00:00:00.000Z'
+ expect(()=>validarBackup(b)).not.toThrow()
+ await importarBackup(b,modo)
+ const perfil=await tabela('configuracoes').where('chave').equals('principal').first()
+ expect(perfil?.meta_treinos_semana).toBe(3)
+ expect(perfil?.modo_calorias_gastas).toBe('soma')
+ expect(perfil?.prompt_ia_modelo).toBe('')
+ expect(perfil?.fator_calorias_cardio).toBe(100)
+ expect(perfil?.meta_agua_ml).toBe(2000)
+ expect(perfil?.sync_automatico).toBe(false)
+ expect(perfil?.meta_passos_util).toBe(8000)
+ expect(perfil?.meta_kcal_util).toBe(0)
+ expect(await tabela('configuracoes').count()).toBe(1)
+})
+test('perfil corrompido continua recusado, ausência de campo com padrão não',async()=>{
+ const faixa=await perfilAntigo();faixa.tabelas.configuracoes[0].meta_treinos_semana=-1
+ expect(()=>validarBackup(faixa)).toThrow('configuracoes.meta_treinos_semana')
+ const enumerado=await perfilAntigo();enumerado.tabelas.configuracoes[0].modo_calorias_gastas='relogio'
+ expect(()=>validarBackup(enumerado)).toThrow('Configuração incompatível')
+ const texto=await perfilAntigo();texto.tabelas.configuracoes[0].prompt_ia_modelo=5
+ expect(()=>validarBackup(texto)).toThrow('Texto inválido em configuracoes')
+ const booleano=await perfilAntigo();booleano.tabelas.configuracoes[0].sync_automatico='sim'
+ expect(()=>validarBackup(booleano)).toThrow('Opção inválida em configuracoes')
+ const numero=await perfilAntigo();numero.tabelas.configuracoes[0].meta_agua_ml='2000'
+ expect(()=>validarBackup(numero)).toThrow('Valor numérico inválido em configuracoes')
+})

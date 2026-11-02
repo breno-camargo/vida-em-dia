@@ -29,6 +29,22 @@ export function somaNutriente(registros: RefeicaoDia[], campo: keyof Nutrientes)
   return registros.reduce((total, r) => total + r[campo]!, 0)
 }
 
+// Campo opcional de nutriente: vazio é "não informei", não zero. null = veio
+// preenchido e inválido, para o formulário avisar em vez de gravar NaN.
+export function lerNutrienteOpcional(texto: string, maximo: number): number | undefined | null {
+  if (!texto.trim()) return undefined
+  const valor = lerGramas(texto)
+  return !Number.isFinite(valor) || valor < 0 || valor > maximo ? null : valor
+}
+// O caso perigoso é o nutriente PARCIAL: linha com valor e linha sem na mesma
+// soma. somaNutriente devolve undefined e a coluna vira "—", mas as outras
+// colunas continuam com cara de total fechado e nada avisa que havia nutriente
+// informado fora da conta. Quando nenhuma linha informa, o "—" já é a resposta
+// inteira e a nota seria ruído. Mesma ideia da nota de total parcial do Cardio.
+export function totalParcial(registros: RefeicaoDia[], campos: readonly (readonly [keyof Nutrientes, string, string])[]) {
+  return campos.some(([campo]) => registros.some(r => r[campo] !== undefined) && registros.some(r => r[campo] === undefined))
+}
+
 // Sem origem_meta não há como saber se a meta do dia foi digitada ou estimada;
 // chamar de "Meta" o que pode ter sido estimativa seria afirmar o que não se sabe.
 export function rotuloReferencia(origem?: ConsumoDiarioMeta['origem_meta']) {

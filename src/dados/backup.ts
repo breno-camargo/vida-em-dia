@@ -79,10 +79,14 @@ export function validarBackup(valor:unknown):Backup{
 function validarLinha(nome:string,r:LinhaBackup){
  const obrigatorios:Record<string,string[]>={exercicios:['nome','tipo','grupo_muscular','equipamento','descanso_padrao_segundos','modo_carga','peso_barra','nota_fixa','como_fazer','musculos','origem'],fichas:['nome','ordem'],ficha_exercicios:['ficha_id','exercicio_id','ordem','series_planejadas'],treinos:['data','inicio','observacao'],treino_exercicios:['treino_id','exercicio_id','nome','ordem','descanso_segundos'],series_treino:['treino_id','exercicio_id','numero_serie','tipo','peso_digitado','peso_total','repeticoes','recorde'],cardio_sessoes:['data','tipo','duracao_minutos','observacao'],medidas_corporais:['data'],atividade_diaria:['data','passos','calorias_gastas','tipo_dia','meta_passos_aplicada','meta_calorias_gastas_aplicada'],feriados:['data','nome'],refeicoes_dia:['data','refeicao','horario','descricao','kcal','precisao'],alimentos_favoritos:['nome','porcao','vezes_usado','kcal'],combos_refeicao:['nome','itens'],agua_dia:['data','ml'],consumo_diario_meta:['data','tipo_dia','meta_kcal_aplicada'],fotos:['tipo','data','angulo','tamanho_bytes'],configuracoes:['chave','tema','unidade','dias_lembrete_backup','dia_lembrete_medidas']}
  if(obrigatorios[nome]?.some(c=>r[c]===undefined))throw new Error(`Campos obrigatórios ausentes em ${nome}.`)
- if(nome==='configuracoes'&&['meta_passos_util','meta_passos_fds_feriado','meta_calorias_gastas_util','meta_calorias_gastas_fds_feriado','meta_kcal_util','meta_kcal_fds_feriado','meta_agua_ml','meta_treinos_semana','fator_calorias_cardio','modo_calorias_gastas','prompt_ia_modelo','sync_automatico'].some(c=>r[c]===undefined))throw new Error('Configurações incompletas no backup.')
+ // Ausência dos campos de perfil que nasceram depois do primeiro formato não é
+ // corrupção: o perfil gravado por uma versão anterior simplesmente não os tem,
+ // e recusar o arquivo inteiro ('Configurações incompletas no backup.') deixava o
+ // usuário sem restaurar o próprio backup. Quem completa é completarPerfil, na
+ // importação. Valor presente continua conferido campo a campo logo abaixo.
  const numeros=['ordem','descanso_padrao_segundos','peso_barra','alvo_reps','series_planejadas','descanso_segundos','duracao_minutos','calorias','peso_corporal','numero_serie','peso_digitado','peso_total','repeticoes','rpe','distancia_km','velocidade_media_kmh','inclinacao_pct','passos','calorias_informadas','calorias_estimadas','fc_media','fc_max','peso','busto','cintura','abdomen','quadril','biceps_d','biceps_e','coxa_d','coxa_e','panturrilha_d','panturrilha_e','calorias_gastas','meta_passos_aplicada','meta_calorias_gastas_aplicada','kcal','proteina_g','carbo_g','gordura_g','vezes_usado','ml','meta_kcal_aplicada','meta_proteina_aplicada','tamanho_bytes','altura_cm','meta_peso','meta_passos_util','meta_passos_fds_feriado','meta_calorias_gastas_util','meta_calorias_gastas_fds_feriado','meta_kcal_util','meta_kcal_fds_feriado','meta_proteina','meta_agua_ml','meta_treinos_semana','meta_cardio_min_semana','fator_calorias_cardio','dia_lembrete_medidas','dias_lembrete_backup']
  for(const campo of numeros)if(r[campo]!==undefined&&(typeof r[campo]!=='number'||!Number.isFinite(r[campo])))throw new Error(`Valor numérico inválido em ${nome}.`)
- for(const campo of ['nome','grupo_muscular','equipamento','nota_fixa','como_fazer','musculos','origem','observacao','ficha_id','treino_id','exercicio_id','refeicao','horario','descricao','porcao','tipo_dia','modo_calorias_gastas_aplicado','tema','unidade','chave'])if(r[campo]!==undefined&&typeof r[campo]!=='string')throw new Error(`Texto inválido em ${nome}.`)
+ for(const campo of ['nome','grupo_muscular','equipamento','nota_fixa','como_fazer','musculos','origem','observacao','ficha_id','treino_id','exercicio_id','refeicao','horario','descricao','porcao','tipo_dia','modo_calorias_gastas_aplicado','tema','unidade','chave','prompt_ia_modelo'])if(r[campo]!==undefined&&typeof r[campo]!=='string')throw new Error(`Texto inválido em ${nome}.`)
  for(const campo of ['recorde','biblioteca_inicializada','sync_automatico','origem_ficha','retirado_da_ficha','metas_calorias_separadas'])if(r[campo]!==undefined&&typeof r[campo]!=='boolean')throw new Error(`Opção inválida em ${nome}.`)
  if(r.data!==undefined&&(typeof r.data!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(r.data)||new Date(`${r.data}T12:00:00`).toLocaleDateString('sv-SE')!==r.data))throw new Error(`Data inválida em ${nome}.`)
  if(r.reducoes!==undefined&&(!Array.isArray(r.reducoes)||r.reducoes.some(v=>!v||typeof v.peso_digitado!=='number'||typeof v.repeticoes!=='number')))throw new Error('Reduções inválidas no backup.')
@@ -97,9 +101,20 @@ function validarLinha(nome:string,r:LinhaBackup){
  // Opcional de propósito: registro gravado antes do campo não o tem e segue o
  // modo da configuração. Fora do enum, porém, reinterpretaria o dia inteiro.
  if(r.modo_calorias_gastas_aplicado!==undefined&&!['soma','total_manual'].includes(String(r.modo_calorias_gastas_aplicado)))throw new Error('Modo de calorias do dia inválido.')
- if(nome==='configuracoes'&&(!['escuro','claro'].includes(String(r.tema))||r.unidade!=='kg'||!['soma','total_manual'].includes(String(r.modo_calorias_gastas))))throw new Error('Configuração incompatível.')
+ if(nome==='configuracoes'&&(!['escuro','claro'].includes(String(r.tema))||r.unidade!=='kg'||(r.modo_calorias_gastas!==undefined&&!['soma','total_manual'].includes(String(r.modo_calorias_gastas)))))throw new Error('Configuração incompatível.')
  for(const c of ['inicio','fim','concluida_em','descanso_fim','ultimo_backup','ultima_sincronizacao'])if(r[c]!==undefined&&r[c]!==null&&!Number.isFinite(Date.parse(String(r[c]))))throw new Error(`Horário inválido em ${nome}.`)
  validarDominioBackup(nome,r)
+}
+// Campos que iniciarBanco cria com padrão. A lista existe para não copiar do
+// perfil local o que é de aparelho (ultimo_backup, ultima_sincronizacao).
+const camposComPadraoPerfil=['meta_passos_util','meta_passos_fds_feriado','meta_calorias_gastas_util','meta_calorias_gastas_fds_feriado','meta_kcal_util','meta_kcal_fds_feriado','meta_agua_ml','meta_treinos_semana','fator_calorias_cardio','modo_calorias_gastas','prompt_ia_modelo','sync_automatico']
+// O que falta no arquivo vem do perfil que já está no aparelho, criado por
+// iniciarBanco: os padrões seguem com uma única fonte, em configuracoes.ts, em vez
+// de uma segunda lista de valores aqui que envelheceria sozinha.
+function completarPerfil(recebido:LinhaBackup,local:LinhaBackup):LinhaBackup{
+ const completo={...recebido}
+ for(const campo of camposComPadraoPerfil)if(completo[campo]===undefined&&local[campo]!==undefined)completo[campo]=local[campo]
+ return completo
 }
 function decodificar(b:Backup){const tabelas:Record<string,LinhaBackup[]>={};for(const[nome,linhas]of Object.entries(b.tabelas)){tabelas[nome]=linhas.map(r=>({...r}));if(nome==='fotos')for(const r of tabelas[nome])for(const campo of ['imagem_local','miniatura_local']){const f=r[campo] as {mime:string;base64:string}|undefined;if(f){r[campo]=new Blob([bytes(f.base64)],{type:f.mime})}}}return tabelas}
 export async function importarBackup(arquivo:unknown,modo:'mesclar'|'substituir',verificarAntes?:()=>Promise<void>){
@@ -119,6 +134,8 @@ export async function importarBackup(arquivo:unknown,modo:'mesclar'|'substituir'
  if(modo==='substituir'&&usuario&&!await pausaRestauracao())await controle.put({chave:'restauracao',valor:b.criado_em})
  await banco.transaction('rw',banco.tables,async()=>{
   if(verificarAntes)await verificarAntes()
+  const perfilLocal=await banco.table('configuracoes').where('chave').equals('principal').first()
+  if(perfilLocal)dados.configuracoes=dados.configuracoes.map(r=>completarPerfil(r,perfilLocal))
   if(modo==='substituir'){
    for(const t of tabelasDados()){
     const removidos=await t.filter(r=>r.user_id===dono&&r.apagado_em!==null).toArray()
