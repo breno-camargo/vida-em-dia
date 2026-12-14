@@ -22,3 +22,11 @@ test('mostre uma data compartilhada somente quando os dois lados foram medidos n
   const par = html.match(/<section class="par-resumo-medida">.*?<\/section>/)?.[0]
   expect(par?.match(/10\/10\/2026/g)).toHaveLength(1)
 })
+
+test('as abas de visualização formam um grupo com nome acessível', () => {
+  const html = renderToStaticMarkup(<ResumoMedidas registros={[registro]} visao="resumo" navegar={() => {}} />)
+  const abas = html.match(/<div class="abas-medidas"[^>]*>/)?.[0]
+  expect(abas).toContain('role="group"')
+  expect(abas).toContain('aria-label="Visualização das medidas"')
+  expect(html).not.toContain('role="tab"')
+})

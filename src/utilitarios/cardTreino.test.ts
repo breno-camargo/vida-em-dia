@@ -1,9 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { criarCardTreino, textoTreino } from './cardTreino'
+import { textoTreino } from './cardTreino'
 import type { Treino } from '../dados/modelos'
 import { metricasAdesivo, metricasComDestaque } from './adesivoTreino'
 import { escreverNumeroPrincipal } from './cardEditorial'
-import { cenarioCard } from './imagensCardAprovado'
+import { cenarioCard, criarImagensCardAprovado } from './imagensCardAprovado'
 
 const treino: Treino = { id: 'treino', user_id: null, criado_em: '2026-10-16T10:00:00Z', atualizado_em: '2026-10-16T10:00:20Z', apagado_em: null, data: '2026-10-16', inicio: '2026-10-16T10:00:00Z', fim: '2026-10-16T10:00:20Z', duracao_minutos: 0, titulo: 'ficha a', observacao: '' }
 const dados = { volume: 507, exercicios: 1, series: 3, recordes: 0, grupos: ['Bíceps'] }
@@ -44,9 +44,9 @@ function prepararCanvas() {
 }
 
 test('modelos opacos preservam formato vertical para story', async () => {
-  for (const modelo of ['classico', 'foto', 'minimalista'] as const) {
+  for (const modelo of ['foto', 'minimalista'] as const) {
     const { canvas, desenharFundo } = prepararCanvas()
-    await criarCardTreino(treino, dados, undefined, { modelo })
+    await criarImagensCardAprovado(treino, dados, undefined, { modelo })
     expect(canvas.height).toBe(1920)
     expect(desenharFundo).toHaveBeenCalled()
   }
@@ -60,6 +60,34 @@ test('texto copiável usa apenas resultados reais e não inventa calorias ou rec
   expect(texto).not.toMatch(/NaN|undefined|calorias|recorde/)
 })
 
+// Estes dois testes cobriam a regra "volume zero vira repetições" pelo
+// renderizador clássico, que não tinha chamador de produção. A regra é a mesma e
+// continua testada onde ela de fato chega ao usuário: no texto copiável que
+// CardCompartilhavel oferece e no cenário que alimenta o card exportado.
+test('peso corporal troca o volume zero pelas repetições no texto e no card exportado', async () => {
+  const corporal = { ...dados, volume: 0, repeticoesCorporais: 40 }
+  const texto = textoTreino(treino, corporal)
+  expect(texto).toContain('Repetições: 40 reps')
+  expect(texto).not.toContain('0 kg')
+  expect(texto).not.toContain('Volume')
+  expect(cenarioCard(treino, corporal)).toMatchObject({ volume: 0, repeticoes: 40 })
+  const { escrever } = prepararCanvas()
+  await criarImagensCardAprovado(treino, corporal, undefined, { modelo: 'minimalista' })
+  const escritos = escrever.mock.calls.map(c => c[0])
+  expect(escritos).toContain('40')
+  expect(escritos.some(e => typeof e === 'string' && /^0( kg)?$/.test(e))).toBe(false)
+})
+
+test('com carga o volume continua no destaque, e as repetições não o substituem', async () => {
+  const texto = textoTreino(treino, { ...dados, repeticoesCorporais: 40 })
+  expect(texto).toContain('Volume: 507 kg')
+  expect(texto).toContain('Repetições: 40 reps')
+  expect(cenarioCard(treino, dados)).toMatchObject({ volume: 507, repeticoes: undefined })
+  const { escrever } = prepararCanvas()
+  await criarImagensCardAprovado(treino, dados, undefined, { modelo: 'minimalista' })
+  expect(escrever.mock.calls.map(c => c[0])).toContain('507')
+})
+
 test('adesivo de peso corporal mostra repetições sem volume zero', () => {
   const metricas = metricasAdesivo(treino, { ...dados, volume: 0, repeticoesCorporais: 42 })
   expect(metricas.some(m => m.id === 'volume')).toBe(false)
@@ -71,7 +99,7 @@ test('sessão curta mantém tempo como destaque e repetições como apoio', asyn
   expect(metricasComDestaque(treino, corporal)[0].id).toBe('duracao')
   expect(metricasComDestaque(treino, corporal, ['series', 'duracao'])[0].id).toBe('duracao')
   const { escrever } = prepararCanvas()
-  await criarCardTreino(treino, corporal, undefined, { modelo: 'minimalista' })
+  await criarImagensCardAprovado(treino, corporal, undefined, { modelo: 'minimalista' })
   expect(escrever.mock.calls.some(c => c[0] === '00:20' && Number(c[2]) <= 960)).toBe(true)
   expect(escrever.mock.calls.some(c => c[0] === 'Tempo: Menos de 1 min')).toBe(false)
   expect(escrever.mock.calls.some(c => c[0] === '00:20')).toBe(true)
@@ -82,7 +110,7 @@ test('adesivo e imagem exportada mostram horas em treinos longos', async () => {
   expect(metricasAdesivo(longo, dados).find(m => m.id === 'duracao')?.valor).toBe('2:07:09')
   expect(cenarioCard(longo, dados).duracaoLabel).toBe('2:07:09')
   const { escrever } = prepararCanvas()
-  await criarCardTreino(longo, dados, undefined, { modelo: 'adesivo' })
+  await criarImagensCardAprovado(longo, dados, undefined, { modelo: 'adesivo' })
   expect(escrever.mock.calls.some(c => c[0] === '2:07:09')).toBe(true)
 })
 

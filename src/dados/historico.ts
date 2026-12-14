@@ -1,14 +1,22 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { tabela, banco } from './banco'
+import { eliminado } from './retencao'
 import { desempenho, superados } from '../utilitarios/evolucao'
-export function useHistorico() {
-  return useLiveQuery(async () => ({
+// Separada do hook para ser testável: o recorte do eliminado é a diferença
+// entre a aba "Por exercício" abrir e lançar TypeError no localeCompare.
+export async function carregarHistorico() {
+  return {
     treinos: await tabela('treinos').filter(t => !!t.fim && !t.apagado_em).toArray(),
     series: await tabela('series_treino').filter(s => !s.apagado_em).toArray(),
-    exercicios: await tabela('exercicios').toArray(),
+    // Sem o recorte, o tombstone do exercício eliminado entrava na lista e
+    // "Por exercício" fazia ex.nome.localeCompare num nome inexistente. O
+    // exercício só REMOVIDO continua aqui: o usuário precisa ver o histórico
+    // do que tirou do catálogo.
+    exercicios: (await tabela('exercicios').toArray()).filter(e => !eliminado(e)),
     itens: await tabela('treino_exercicios').filter(i => !i.apagado_em).toArray(),
-  }))
+  }
 }
+export function useHistorico() { return useLiveQuery(carregarHistorico) }
 export async function removerTreino(id: string) {
   const agora = new Date().toISOString()
   await banco.transaction('rw', tabela('treinos'), async () => { await tabela('treinos').update(id, { apagado_em: agora, atualizado_em: agora }) })

@@ -5,12 +5,12 @@ import { FiltrosAlimentos, type FiltroAlimentos } from './FiltrosAlimentos'
 import { tipoAlimento } from '../dados/tiposAlimentos'
 import { Painel } from './Painel'
 import { EscolherOpcao } from './EscolherOpcao'
-import { calcularPorcao, lerGramas, nomeAlimento, salvarRefeicaoCompleta } from '../dados/alimentacao'
+import { calcularPorcao, lerGramas, nomeAlimento, ordemAlimentos, salvarRefeicaoCompleta } from '../dados/alimentacao'
 import { alimentosComuns } from '../dados/alimentosComuns'
 import { criarRegistro, repositorio } from '../dados/repositorio'
 import type { Nutrientes, RefeicaoDia } from '../dados/modelos'
 
-type Alimento = Nutrientes & { tipo_alimento?: string; id: string; nome: string; base_quantidade_g: number; alimento_id?: string }
+type Alimento = Nutrientes & { tipo_alimento?: string; id: string; nome: string; base_quantidade_g: number; alimento_id?: string; vezes_usado?: number }
 type Item = { chave: string; alimento: Alimento; quantidade: number; original?: RefeicaoDia }
 const grupos = ['Café da manhã', 'Almoço', 'Jantar', 'Lanche', 'Pré-treino']
 const numero = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })
@@ -46,7 +46,7 @@ export function EditorRefeicao({ data, grupo, anteriores, fechar, cadastrar, sus
   const opcoes = useMemo<Alimento[]>(() => [
     ...pessoais.filter(a => a.base_quantidade_g).map(a => ({ ...a, id: `pessoal:${a.id}`, alimento_id: a.id, nome: nomeAlimento(a), base_quantidade_g: a.base_quantidade_g! })),
     ...alimentosComuns.filter(a => !config?.alimentos_comuns_ocultos?.includes(a.id)),
-  ].map(a => a as Alimento).filter(a => (filtro !== 'meus' || !!a.alimento_id) && (filtro !== 'tipo' || !tipo || tipoAlimento(a) === tipo) && !itens.some(i => i.alimento.id === a.id || (a.alimento_id && i.alimento.alimento_id === a.alimento_id)) && buscaNormal(a.nome).includes(buscaNormal(busca))), [pessoais, config, itens, busca, filtro, tipo])
+  ].map(a => a as Alimento).filter(a => (filtro !== 'meus' || !!a.alimento_id) && (filtro !== 'tipo' || !tipo || tipoAlimento(a) === tipo) && !itens.some(i => i.alimento.id === a.id || (a.alimento_id && i.alimento.alimento_id === a.alimento_id)) && buscaNormal(a.nome).includes(buscaNormal(busca))).sort(ordemAlimentos), [pessoais, config, itens, busca, filtro, tipo])
   const calculados = itens.map(i => ({ ...i, nutrientes: calcularPorcao(i.alimento, i.alimento.base_quantidade_g, i.quantidade) }))
   const kcal = calculados.reduce((s, i) => s + i.nutrientes.kcal, 0)
   const gramas = lerGramas(quantidade)
@@ -90,7 +90,7 @@ export function EditorRefeicao({ data, grupo, anteriores, fechar, cadastrar, sus
   if (suspenso) return null
   if (escolhendoRefeicao) return <EscolherOpcao titulo="Refeição" opcoes={opcoesRefeicao} inicial={opcoesRefeicao.indexOf(refeicao)} fechar={() => setEscolhendoRefeicao(false)} confirmar={indice => setRefeicao(opcoesRefeicao[indice])} />
   return <>
-    {!buscando && !escolha && !confirmarExclusao && !confirmarDescarte && <Painel titulo={anteriores ? 'Editar refeição' : 'Montar refeição'} fechar={() => { if (anteriores) solicitarFechamento(); else if (!travaSalvar.current) { setBuscaVeioDoResumo(false); setBuscando(true) } }} acao={<button type="submit" form={id} className="botao-principal salvar-cabecalho" disabled={salvando || (!itens.length && !anteriores?.length)}>{salvando ? 'Salvando…' : 'Salvar'}</button>}>
+    {!buscando && !escolha && !confirmarExclusao && !confirmarDescarte && <Painel titulo={anteriores ? 'Editar refeição' : 'Montar refeição'} fechar={solicitarFechamento} acao={<button type="submit" form={id} className="botao-principal salvar-cabecalho" disabled={salvando || (!itens.length && !anteriores?.length)}>{salvando ? 'Salvando…' : 'Salvar'}</button>}>
       <form id={id} className="formulario comida-formulario refeicao-editor" onSubmit={e => { e.preventDefault(); if (!itens.length && anteriores?.length) setConfirmarExclusao(true); else void salvar() }}>
         <button type="button" className="data-medida" disabled={salvando} onClick={() => setEscolhendoRefeicao(true)}>Refeição<strong>{refeicao}</strong></button>
         <section className="refeicao-lista" aria-label="Alimentos da refeição">
@@ -119,7 +119,7 @@ export function EditorRefeicao({ data, grupo, anteriores, fechar, cadastrar, sus
       setEscolha(undefined); setErro(''); setBusca('')
       requestAnimationFrame(() => buscaRef.current?.closest('.conteudo-modal')?.scrollTo({ top: 0, behavior: 'instant' }))
     }}>{escolha.chave ? 'Salvar' : 'Adicionar'}</button>}><div className="formulario comida-formulario">
-      <label>Quantidade consumida (g)<input autoFocus inputMode="decimal" value={quantidade} onFocus={e => e.target.select()} onChange={e => setQuantidade(e.target.value)} /></label>
+      <label>Quantidade consumida (g)<input autoFocus data-foco-inicial inputMode="decimal" value={quantidade} onFocus={e => e.target.select()} onChange={e => setQuantidade(e.target.value)} /></label>
       {previa ? <div className="comida-calculada"><strong>{numero(previa.kcal)} kcal</strong>{campos.filter(c => c !== 'kcal').map(c => <span key={c}>{({ proteina_g: 'Proteína', carbo_g: 'Carboidratos', gordura_g: 'Gorduras totais', fibra_g: 'Fibras', sodio_mg: 'Sódio', acucares_g: 'Açúcares totais' })[c as Exclude<typeof c, 'kcal'>]}: {previa[c] === undefined ? '—' : `${numero(previa[c]!)} ${c === 'sodio_mg' ? 'mg' : 'g'}`}</span>)}</div> : <p className="erro">Informe uma quantidade maior que zero e até 20.000 g.</p>}
       {escolha.chave && escolha.alimento.alimento_id && <button type="button" className="botao-secundario" onClick={async () => {
         try {

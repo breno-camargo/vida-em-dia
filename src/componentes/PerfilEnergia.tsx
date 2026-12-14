@@ -86,7 +86,7 @@ export function ResumoEnergia({ registrarPeso }: { registrarPeso?: () => void })
   const dados = useDadosEnergia(), [aberto, setAberto] = useState(false)
   if (!dados?.config) return null
   const config = dados.config, calculo = estimarEnergia(config, dados.peso?.peso)
-  const hoje = dataMedida(), dia = tipoDia(hoje, dados.feriados, config.descanso_por_data?.[hoje] === true)
+  const hoje = dataMedida(), dia = tipoDia(hoje, dados.feriados, config.descanso_por_data?.[hoje])
   const referencia = referenciaAlimentar(config, dados.peso?.peso, dia, hoje)
   const meta = referencia.kcal
   const numero = (valor: number) => valor.toLocaleString('pt-BR')

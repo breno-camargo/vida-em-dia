@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { expect, test } from 'vitest'
-import { calcularPorcao, lerGramas, nomeAlimento, salvarAlimentoPessoal, salvarRefeicaoCompleta, excluirAlimentoPessoal, alterarVisibilidadeAlimentosComuns } from './alimentacao'
+import { calcularPorcao, lerGramas, nomeAlimento, ordemAlimentos, rotuloReferencia, somaNutriente, salvarAlimentoPessoal, salvarRefeicaoCompleta, excluirAlimentoPessoal, alterarVisibilidadeAlimentosComuns } from './alimentacao'
 import { alimentosComuns } from './alimentosComuns'
 import { validarDominioBackup } from './validacaoBackup'
 import { criarRegistro, repositorio } from './repositorio'
@@ -189,4 +189,64 @@ test('excluir refeicao inteira remove so o grupo escolhido e preserva outro', as
  const antes = (await repositorio('refeicoes_dia').listar()).filter(r => r.refeicao === 'Almoco')
  await salvarRefeicaoCompleta([], antes)
  expect((await repositorio('refeicoes_dia').listar()).map(r => r.refeicao)).toEqual(['Jantar'])
+})
+
+const linhaDia = (extra: Record<string, unknown>) => ({ ...criarRegistro(), data: '2026-10-25', refeicao: 'Almoço', horario: '12:00', descricao: 'Sintético', precisao: 'exato' as const, kcal: 0, ...extra })
+
+test('total do dia não soma nutriente ausente como zero', () => {
+  const dia = [linhaDia({ kcal: 200, carbo_g: 50 }), linhaDia({ kcal: 100, proteina_g: 10, carbo_g: 5, gordura_g: 1, fibra_g: 0 })]
+  expect(somaNutriente(dia, 'proteina_g')).toBeUndefined()
+  expect(somaNutriente(dia, 'gordura_g')).toBeUndefined()
+  expect(somaNutriente(dia, 'carbo_g')).toBe(55)
+  expect(somaNutriente(dia, 'kcal')).toBe(300)
+  expect(somaNutriente([dia[1]], 'fibra_g')).toBe(0)
+  expect(somaNutriente([], 'kcal')).toBeUndefined()
+})
+
+test('calcularPorcao recusa resultado que estoura em vez de devolver Infinity', () => {
+  expect(() => calcularPorcao({ kcal: 100 }, 1e-300, 100)).toThrow(/kcal/)
+  expect(() => calcularPorcao({ kcal: 1, sodio_mg: Number('1'.padEnd(300, '0')) }, 0.001, 20000)).toThrow(/sodio_mg/)
+  expect(calcularPorcao({ kcal: 100, sodio_mg: 200 }, 0.1, 20000)).toEqual({ kcal: 20000000, sodio_mg: 40000000 })
+})
+
+test('backup limita sódio, açúcares e porção base minúscula', () => {
+  const linha = { ...criarRegistro(), kcal: 120, precisao: 'exato' }
+  expect(() => validarDominioBackup('alimentos_favoritos', { ...linha, sodio_mg: 8_000_000 })).not.toThrow()
+  expect(() => validarDominioBackup('alimentos_favoritos', { ...linha, sodio_mg: 8_000_001 })).toThrow()
+  expect(() => validarDominioBackup('refeicoes_dia', { ...linha, acucares_g: 20_000 })).not.toThrow()
+  expect(() => validarDominioBackup('refeicoes_dia', { ...linha, acucares_g: 20_001 })).toThrow()
+  expect(() => validarDominioBackup('alimentos_favoritos', { ...linha, base_quantidade_g: 0.001 })).not.toThrow()
+  expect(() => validarDominioBackup('alimentos_favoritos', { ...linha, base_quantidade_g: Number.MIN_VALUE })).toThrow()
+})
+
+test('alimento usado em refeição salva conta o uso sem contar de novo na edição', async () => {
+  await banco.delete(); await banco.open(); await iniciarBanco()
+  const alimento = { ...criarRegistro(), nome: 'Aveia sintética', porcao: '50 g', base_quantidade_g: 50, vezes_usado: 0, kcal: 120 }
+  await salvarAlimentoPessoal(alimento)
+  const usos = async () => (await repositorio('alimentos_favoritos').obter(alimento.id))?.vezes_usado
+  const linha = () => ({ ...criarRegistro(), data: '2026-10-25', refeicao: 'Lanche', horario: '12:00', descricao: alimento.nome, alimento_id: alimento.id, quantidade_g: 50, precisao: 'exato' as const, kcal: 120 })
+  await salvarRefeicaoCompleta([linha()])
+  expect(await usos()).toBe(1)
+  const antes = await repositorio('refeicoes_dia').listar()
+  await salvarRefeicaoCompleta([{ ...antes[0], quantidade_g: 80, kcal: 192 }], antes)
+  expect(await usos()).toBe(1)
+  const atuais = await repositorio('refeicoes_dia').listar()
+  await salvarRefeicaoCompleta([...atuais, linha()], atuais)
+  expect(await usos()).toBe(2)
+  expect((await repositorio('refeicoes_dia').obter(atuais[0].id))?.kcal).toBe(192)
+  await expect(salvarRefeicaoCompleta([{ ...linha(), quantidade_g: -1 }])).rejects.toThrow()
+  expect(await usos()).toBe(2)
+})
+
+test('opções de alimento ordenam por uso e desempatam pelo nome', () => {
+  const lista = [{ nome: 'Arroz', vezes_usado: 1 }, { nome: 'Banana' }, { nome: 'Abacate' }, { nome: 'Pão', vezes_usado: 4 }]
+  expect([...lista].sort(ordemAlimentos).map(a => a.nome)).toEqual(['Pão', 'Arroz', 'Abacate', 'Banana'])
+})
+
+test('meta histórica sem origem registrada não é rotulada como meta', () => {
+  expect(rotuloReferencia(undefined)).toEqual({ titulo: 'Referência registrada', atingida: 'Referência atingida', acima: ' kcal acima da referência' })
+  expect(rotuloReferencia('nenhuma').titulo).toBe('Referência registrada')
+  expect(rotuloReferencia('manual').titulo).toBe('Meta')
+  expect(rotuloReferencia('manual').atingida).toBe('Meta atingida')
+  expect(rotuloReferencia('manutencao').titulo).toBe('Referência estimada de manutenção')
 })

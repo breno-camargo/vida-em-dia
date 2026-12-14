@@ -12,14 +12,15 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { banco, tabela } from '../dados/banco'
 import { criarRegistro, repositorio } from '../dados/repositorio'
-import { completarCardioDaFicha, cancelarTreino, descartarTreinoLivreVazio, adicionarExercicio, concluirSerie, ultimasSeries, maiorCarga, aplicarValoresProximas } from '../dados/treinos'
+import { completarCardioDaFicha, cancelarTreino, descartarTreinoLivreVazio, adicionarExercicio, concluirSerie, salvarSerieDoTreino, ultimasSeries, maiorCarga, aplicarValoresProximas } from '../dados/treinos'
 import { formatarNomeFicha, salvarFicha } from '../dados/fichas'
 import { planejamentoDoTreino } from '../dados/planejamentoTreino'
 import type { Exercicio, SerieTreino } from '../dados/modelos'
-import { cargaTotal, validarSerie, volumeSeries } from '../utilitarios/treino'
+import { volumeSeries } from '../utilitarios/treino'
 import { Descanso } from '../componentes/Descanso'
 import { Serie } from '../componentes/Serie'
 import { ResumoTreino } from '../componentes/ResumoTreino'
+import { fimPelaUltimaSerie, treinoDeOutroDia } from '../utilitarios/fimTreino'
 import { AjudaExercicio } from '../componentes/AjudaExercicio'
 import { EditorExercicio } from '../componentes/EditorExercicio'
 import { useTelaLigada } from '../hooks/useTelaLigada'
@@ -47,7 +48,21 @@ export function ModoTreino({ id, online, fechar, abrirResumo = false, concluido 
   const cards = useRef(new Map<string, HTMLDetailsElement>())
   const avisosRecordes = useRef(new Set<string>())
   const [avisoRecorde, definirAvisoRecorde] = useState<Record<string, { nome: string; marcas: string[] }>>({})
+  // A observação precisa de estado local. Controlada direto pelo liveQuery, cada
+  // tecla ligava `ocupado` de forma síncrona, o React restaurava o valor antigo no
+  // DOM antes da gravação resolver, o cursor saltava para o fim e teclas se
+  // perdiam. A ressincronização por atualizado_em é a mesma de Serie.tsx.
+  const [observacao, definirObservacao] = useState('')
+  const [versaoObservacao, definirVersaoObservacao] = useState('')
+  const gravarObservacao = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const textoObservacao = useRef('')
   const treino = useLiveQuery(() => tabela('treinos').get(id), [id])
+  if (treino && versaoObservacao !== treino.atualizado_em) {
+    definirVersaoObservacao(treino.atualizado_em)
+    // Não sobrescreve o que está sendo digitado agora: só adota o valor do banco
+    // quando não há gravação pendente deste aparelho.
+    if (gravarObservacao.current === null) definirObservacao(treino.observacao)
+  }
   const itens = useLiveQuery(() => tabela('treino_exercicios').where('treino_id').equals(id).filter(e => !e.apagado_em).sortBy('ordem'), [id])
   const series = useLiveQuery(() => tabela('series_treino').where('treino_id').equals(id).filter(s => !s.apagado_em).sortBy('numero_serie'), [id])
   const exercicios = useLiveQuery(() => repositorio('exercicios').listar())
@@ -103,37 +118,56 @@ export function ModoTreino({ id, online, fechar, abrirResumo = false, concluido 
     return grupos
   }, [series])
   const exerciciosPorId = useMemo(() => new Map((exercicios ?? []).map(ex => [ex.id, ex])), [exercicios])
+  // exerciciosDisponiveis ordena e desduplica o catalogo inteiro (centenas de itens).
+  // Chamado direto no JSX, refazia esse trabalho a cada tecla da busca e a cada
+  // série concluída. O hook fica aqui porque o retorno antecipado está abaixo.
+  const disponiveis = useMemo(() => exerciciosDisponiveis(exercicios ?? [], (itens ?? []).map(i => i.exercicio_id)), [exercicios, itens])
   const executar = async (acao: () => Promise<void>) => {
     definirErro(''); definirOcupado(true)
     try { await acao() } catch (error) { definirErro(error instanceof Error ? error.message : 'Não foi possível salvar. Tente novamente.') }
     finally { definirOcupado(false) }
   }
-  const salvarSerie = async (dados: SerieTreino) => {
-    if (dados.concluida_em) validarSerie(dados)
-    await banco.transaction('rw', tabela('series_treino'), tabela('treinos'), async () => {
-      const atual = await tabela('series_treino').get(dados.id)
-      const sessao = await tabela('treinos').get(id)
-      if (!atual || atual.apagado_em || sessao?.fim || (atual.concluida_em && !dados.concluida_em)) return
-      await repositorio('series_treino').salvar({ ...dados, peso_total: cargaTotal(dados.peso_digitado, dados.modo_carga, dados.peso_barra) })
-    })
+  const salvarObservacao = async (texto = observacao) => {
+    if (gravarObservacao.current !== null) { clearTimeout(gravarObservacao.current); gravarObservacao.current = null }
+    const atual = await tabela('treinos').get(id)
+    if (!atual || atual.observacao === texto) return
+    await tabela('treinos').update(id, { observacao: texto, atualizado_em: new Date().toISOString() })
   }
+  // Gravar com atraso em vez de a cada tecla: no blur e no desmonte a nota é
+  // garantida, então nada se perde se o app fechar no meio do treino.
+  const agendarObservacao = (texto: string) => {
+    if (gravarObservacao.current !== null) clearTimeout(gravarObservacao.current)
+    textoObservacao.current = texto
+    gravarObservacao.current = setTimeout(() => { gravarObservacao.current = null; void salvarObservacao(texto).catch(() => definirErro('Não foi possível salvar a observação.')) }, 600)
+  }
+  // Sair da tela com a gravação pendente não pode perder a nota.
+  useEffect(() => () => {
+    if (gravarObservacao.current === null) return
+    clearTimeout(gravarObservacao.current); gravarObservacao.current = null
+    const texto = textoObservacao.current
+    void tabela('treinos').get(id).then(atual => {
+      if (atual && atual.observacao !== texto) return tabela('treinos').update(id, { observacao: texto, atualizado_em: new Date().toISOString() })
+    }).catch(() => undefined)
+  }, [id])
+  const salvarSerie = (dados: SerieTreino) => salvarSerieDoTreino(dados, id)
   if (!treino || !itens || !series || !exercicios) return <p role="status">Carregando treino salvo…</p>
   const proxima = itens.map(item => gruposSeries.get(item.exercicio_id)?.find(s => !s.concluida_em)).find(Boolean)
   const atualizarDescanso = async (fim: string | null) => { await tabela('treinos').update(id, { descanso_fim: fim, atualizado_em: new Date().toISOString() }) }
   if (resumo || treino.fim) return <>{dialogo}<ResumoTreino treino={treino} series={series} anterior={comparacao} pesoInicial={peso} fechar={fechar} voltar={() => definirResumo(false)} finalizar={async (peso_corporal, calorias) => {
     if (proxima && !await confirmar('Ainda existem séries pendentes. Finalizar somente com as séries concluídas?', "Finalizar treino")) return
-    const fim = new Date().toISOString()
-    await tabela('treinos').update(id, { fim, duracao_minutos: Math.round((Date.parse(fim) - Date.parse(treino.inicio)) / 60000), calorias, peso_corporal, descanso_fim: null, atualizado_em: fim })
+    const agora = new Date().toISOString()
+    const fim = treinoDeOutroDia(treino) ? fimPelaUltimaSerie(treino, series) : agora
+    await tabela('treinos').update(id, { fim, duracao_minutos: Math.round((Date.parse(fim) - Date.parse(treino.inicio)) / 60000), calorias, peso_corporal, descanso_fim: null, atualizado_em: agora })
     tela.parar()
     concluido(id)
     window.scrollTo({ top: 0 })
   }} /></>
   return <section ref={raizTreino} className="treino-em-andamento resumo-treino-compacto">{dialogo}
-    <div className="painel andamento-treino"><div className="titulo-andamento"><h2>{formatarNomeFicha(treino.titulo ?? 'Treino livre')}</h2>{!treino.ficha_id && <button type="button" aria-label="Dar um nome ao treino livre" onClick={() => { definirNomeTreino(treino.titulo === 'Treino livre' ? '' : treino.titulo ?? ''); definirNomeAberto(true) }}><Pencil size={16} aria-hidden="true" />Nomear</button>}</div><div className="progresso-sessao"><span>Seu progresso</span><strong>{series.filter(s => s.concluida_em).length}<small> / {series.length} séries</small></strong></div><progress className="barra-sessao" aria-label="Séries concluídas" max={Math.max(1, series.length)} value={series.filter(s => s.concluida_em).length} /><button type="button" className="botao-secundario manter-tela" aria-label="Manter tela ligada" aria-pressed={tela.habilitada} aria-busy={tela.ocupado} onClick={tela.alternar}><Smartphone size={18} aria-hidden="true" /><span className="texto-manter-tela"><strong>{tela.habilitada ? 'Tela ligada' : 'Manter tela ligada'}</strong><small>{tela.ocupado ? 'Ativando…' : tela.habilitada ? 'Ativada · toque para desligar' : tela.estado === 'Toque para manter a tela ligada' ? 'Evita que a tela apague durante o treino' : tela.estado}</small></span><span className="interruptor-tela" aria-hidden="true"><i /></span></button>{(tela.estado.startsWith('Não foi possível') || tela.estado.includes('pausada')) && <p className="aviso-tela-ligada" role="status">{tela.estado}</p>}</div>
+    <div className="painel andamento-treino"><div className="titulo-andamento"><h2>{formatarNomeFicha(treino.titulo ?? 'Treino livre')}</h2>{!treino.ficha_id && <button type="button" aria-label="Dar um nome ao treino livre" onClick={() => { definirNomeTreino(treino.titulo === 'Treino livre' ? '' : treino.titulo ?? ''); definirNomeAberto(true) }}><Pencil size={16} aria-hidden="true" />Nomear</button>}</div><div className="progresso-sessao"><span>Seu progresso</span><strong>{series.filter(s => s.concluida_em).length}<small> / {series.length} séries</small></strong></div><progress className="barra-sessao" aria-label="Séries concluídas" max={Math.max(1, series.length)} value={series.filter(s => s.concluida_em).length} /><button type="button" className="botao-secundario manter-tela" aria-pressed={tela.habilitada} aria-busy={tela.ocupado} onClick={tela.alternar}><Smartphone size={18} aria-hidden="true" /><span className="texto-manter-tela"><strong>{tela.habilitada ? 'Tela ligada' : 'Manter tela ligada'}</strong><small>{tela.ocupado ? 'Ativando…' : tela.habilitada ? 'Ativada · toque para desligar' : tela.estado === 'Toque para manter a tela ligada' ? 'Evita que a tela apague durante o treino' : tela.estado}</small></span><span className="interruptor-tela" aria-hidden="true"><i /></span></button>{(tela.estado.startsWith('Não foi possível') || tela.estado.includes('pausada')) && <p className="aviso-tela-ligada" role="status">{tela.estado}</p>}</div>
     {erro && <p role="alert" className="erro">{erro}</p>}
     {Object.keys(avisoRecorde).length > 0 && <div className="aviso-recorde" role="status"><Trophy className="icone-recorde" size={20} aria-hidden="true" /><div><strong>{Object.keys(avisoRecorde).length > 1 ? 'Novos recordes' : 'Novo recorde'}</strong>{Object.entries(avisoRecorde).map(([exercicioId, aviso]) => <p key={exercicioId}><b>{aviso.nome}</b><br />{aviso.marcas.join(' · ')}</p>)}</div><button aria-label="Fechar aviso de recorde" onClick={() => definirAvisoRecorde({})}><X size={16} aria-hidden="true" /></button></div>}
     {removido && <button className="botao-secundario" disabled={ocupado} onClick={() => void executar(async () => { await removido.desfazer(); definirRemovido(null) })}>Desfazer remoção</button>}
-    {nomeAberto && <Painel titulo="Nome do treino livre" fechar={() => definirNomeAberto(false)}><form className="formulario" onSubmit={e => { e.preventDefault(); void executar(async () => { await tabela('treinos').update(id, { titulo: formatarNomeFicha(nomeTreino) || 'Treino livre', atualizado_em: new Date().toISOString() }); definirNomeAberto(false) }) }}><label>Nome (opcional)<input autoFocus maxLength={80} value={nomeTreino} onChange={e => definirNomeTreino(e.target.value)} placeholder="Ex.: treino de sábado" /></label><p className="nota-resumo">Este nome aparece no histórico e no card do treino.</p><button type="submit" className="botao-principal largura-total" disabled={ocupado}>Salvar nome</button></form></Painel>}
+    {nomeAberto && <Painel titulo="Nome do treino livre" fechar={() => definirNomeAberto(false)}><form className="formulario" onSubmit={e => { e.preventDefault(); void executar(async () => { await tabela('treinos').update(id, { titulo: formatarNomeFicha(nomeTreino) || 'Treino livre', atualizado_em: new Date().toISOString() }); definirNomeAberto(false) }) }}><label>Nome (opcional)<input autoFocus data-foco-inicial maxLength={80} value={nomeTreino} onChange={e => definirNomeTreino(e.target.value)} placeholder="Ex.: treino de sábado" /></label><p className="nota-resumo">Este nome aparece no histórico e no card do treino.</p><button type="submit" className="botao-principal largura-total" disabled={ocupado}>Salvar nome</button></form></Painel>}
     <Descanso fim={treino.descanso_fim} alterar={fim => void executar(() => atualizarDescanso(fim))} />
     {itens.map((item, indice) => {
       if (item.tipo === 'cardio') return <CardioNoTreino key={item.id} item={item} data={treino.data} remover={() => void executar(async () => { await repositorio('treino_exercicios').apagar(item.id) })} />
@@ -144,13 +178,13 @@ export function ModoTreino({ id, online, fechar, abrirResumo = false, concluido 
       const resumoReps = [...new Set(grupo.map(s => s.repeticoes))]
       const resumoCargas = [...new Set(grupo.map(s => s.peso_total))]
       return <details name={`exercicios-${id}`} onToggle={e => { if (e.target === e.currentTarget && e.currentTarget.open) for (const outro of cards.current.values()) { if (outro !== e.currentTarget) outro.open = false } const adicao = adicaoExercicio.current; if (e.target === e.currentTarget && e.currentTarget.open && adicao?.open) recolherSecaoSuavemente(adicao, () => { adicao.open = false }); enquadrarDetalhes(e) }} className={`exercicio-treino exercicio-recolhivel${grupo.length > 0 && feitas === grupo.length ? ' exercicio-finalizado' : ''}`} key={item.id} ref={elemento => { if (elemento) cards.current.set(item.id, elemento); else cards.current.delete(item.id) }}>
-        <summary onClick={recolherDetalhesSuavemente} className="cabecalho-exercicio"><MiniaturaExercicio id={item.exercicio_id} nome={item.nome} abrir={ex ? () => definirAjuda(ex) : undefined} /><span className="resumo-exercicio"><strong>{item.nome}</strong><small>{grupo.length} séries · {resumoReps.length === 1 ? resumoReps[0] : 'várias'} reps · {semPeso ? 'Peso corporal' : resumoCargas.length === 1 ? `${resumoCargas[0]} kg` : 'cargas variadas'}</small><small>{feitas}/{grupo.length} concluídas{proxima?.exercicio_id === item.exercicio_id ? ' · Próximo exercício' : ''}</small></span><ChevronDown className="seta-exercicio" size={20} aria-hidden="true" /></summary>
+        <summary onClick={recolherDetalhesSuavemente} className="cabecalho-exercicio"><MiniaturaExercicio id={item.exercicio_id} nome={item.nome} abrir={ex ? () => definirAjuda(ex) : undefined} /><span className="resumo-exercicio"><strong>{item.nome}</strong><small>{grupo.length} séries · {resumoReps.length === 1 ? resumoReps[0] : 'várias'} reps · {semPeso ? 'Peso corporal' : resumoCargas.length === 1 ? `${resumoCargas[0].toLocaleString('pt-BR')} kg` : 'cargas variadas'}</small><small>{feitas}/{grupo.length} concluídas{proxima?.exercicio_id === item.exercicio_id ? ' · Próximo exercício' : ''}</small></span><ChevronDown className="seta-exercicio" size={20} aria-hidden="true" /></summary>
         <div className="conteudo-exercicio">
         {ex?.nota_fixa.trim() && <p className="nota-fixa">{ex.nota_fixa}</p>}
         <div className="ferramentas-exercicio"><SelecionarDescanso valor={item.descanso_segundos} confirmar={async descanso_segundos => { await salvarDescansoExercicio(item.id, descanso_segundos) }} />
         {ex && <button className="ajuda-no-treino" onClick={() => definirAjuda(ex)}><BookOpen size={16} aria-hidden="true" />Como fazer</button>}</div>
         <div className={`cabecalho-series${semPeso ? ' sem-peso' : ''}`} aria-hidden="true"><span>SÉRIE</span><span>REPS</span>{!semPeso && <span>KG</span>}<span>FEITO</span></div>
-        {grupo.map((s, i) => <Serie key={`${s.id}-${s.concluida_em ?? 'pendente'}`} serie={s} destaque={s.id === proxima?.id} anterior={grupo[i - 1]} salvar={salvarSerie} concluir={async dados => {
+        {grupo.map((s, i) => <Serie key={s.id} serie={s} destaque={s.id === proxima?.id} anterior={grupo[i - 1]} salvar={salvarSerie} concluir={async dados => {
           tela.renovar(); await concluirSerie(dados)
           const recordes = await recordesDoTreino(id, item.exercicio_id)
           const novos = recordes.filter(r => !avisosRecordes.current.has(`${item.exercicio_id}-${r}`))
@@ -226,8 +260,8 @@ export function ModoTreino({ id, online, fechar, abrirResumo = false, concluido 
           if (area) area.scrollTo({ top: area.scrollTop + card.getBoundingClientRect().top - area.getBoundingClientRect().top - 12, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
         }))
       })
-    }}><span className="icone-acao"><Plus size={20} /></span><span>Adicionar exercício<small>Somente neste treino</small></span><ChevronDown size={18} className="seta-acao" /></summary><div className="formulario"><label>Buscar<input type="search" value={busca} onChange={e => definirBusca(e.target.value)} /></label><ListaExercicios abrirDetalhes={definirAjuda} exercicios={exerciciosDisponiveis(exercicios, itens.map(i => i.exercicio_id))} busca={busca} ocupado={ocupado} adicionar={ex => void executar(async () => { await adicionarExercicio(treino, ex); definirBusca(''); voltarBusca.current = true })} /></div></details>
-    <details onToggle={enquadrarDetalhes} className="acao-treino"><summary onClick={recolherDetalhesSuavemente}><span className="icone-acao"><MessageSquare size={20} /></span><span>Observação do treino<small>{treino.observacao.trim() ? 'Nota salva · toque para editar' : 'Opcional · toque para adicionar'}</small></span><ChevronDown size={18} className="seta-acao" /></summary><div className="formulario"><label>Como foi seu treino?<textarea placeholder="Ex.: boa disposição, última série mais difícil…" value={treino.observacao} onChange={e => { const observacao = e.target.value; void executar(async () => { await tabela('treinos').update(id, { observacao, atualizado_em: new Date().toISOString() }) }) }} /></label></div></details>
+    }}><span className="icone-acao"><Plus size={20} /></span><span>Adicionar exercício<small>Somente neste treino</small></span><ChevronDown size={18} className="seta-acao" /></summary><div className="formulario"><label>Buscar<input type="search" value={busca} onChange={e => definirBusca(e.target.value)} /></label><ListaExercicios abrirDetalhes={definirAjuda} exercicios={disponiveis} busca={busca} ocupado={ocupado} adicionar={ex => void executar(async () => { await adicionarExercicio(treino, ex); definirBusca(''); voltarBusca.current = true })} /></div></details>
+    <details onToggle={enquadrarDetalhes} className="acao-treino"><summary onClick={recolherDetalhesSuavemente}><span className="icone-acao"><MessageSquare size={20} /></span><span>Observação do treino<small>{treino.observacao.trim() ? 'Nota salva · toque para editar' : 'Opcional · toque para adicionar'}</small></span><ChevronDown size={18} className="seta-acao" /></summary><div className="formulario"><label>Como foi seu treino?<textarea placeholder="Ex.: boa disposição, última série mais difícil…" value={observacao} onChange={e => { definirObservacao(e.target.value); agendarObservacao(e.target.value) }} onBlur={() => salvarObservacao()} /></label></div></details>
     {!treino.ficha_id && <details onToggle={enquadrarDetalhes} className="acao-treino"><summary onClick={recolherDetalhesSuavemente}><span className="icone-acao"><ClipboardPlus size={20} /></span><span>Salvar como ficha<small>Reutilize este planejamento</small></span><ChevronDown size={18} className="seta-acao" /></summary><div className="formulario"><label>Nome da ficha<input placeholder="Ex.: treino de costas" value={nomeFicha} onChange={e => definirNomeFicha(e.target.value)} /></label><p className="nota-resumo">A ficha guarda de 1 a 20 séries por exercício de força. Acima de 20, o planejamento fica com 20; as séries deste treino são preservadas. Cardio permanece como cardio, sem séries de força.</p><button className="botao-secundario salvar-planejamento" disabled={ocupado} onClick={() => void executar(async () => {
       const nova = { ...criarRegistro(treino.user_id), nome: nomeFicha, ordem: Date.now() }
       await banco.transaction('rw', tabela('fichas'), tabela('ficha_exercicios'), tabela('exercicios'), tabela('treinos'), async () => {

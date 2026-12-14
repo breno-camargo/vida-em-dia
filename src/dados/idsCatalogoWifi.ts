@@ -1,4 +1,5 @@
-// Gerado por revisao/gerar-ids-wifi.cjs; carregado somente sem Web Crypto.
+// Carregado somente sem Web Crypto. Gerado por um script local nunca versionado:
+// para regerar, os ids vêm de idCatalogo() em biblioteca.ts, que é a fonte viva.
 export const idsCatalogoWifi: Record<string, string> = {
   "supino reto com barra": "dfb4f29b-4e4f-5291-8094-74156bb0a3ff",
   "supino inclinado com halteres": "92241585-f2e1-5a4a-a465-325bb961a8bc",

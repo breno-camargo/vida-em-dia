@@ -1,7 +1,16 @@
 import { createClient } from '@supabase/supabase-js'
 import type { User } from '@supabase/supabase-js'
-const url = import.meta.env.VITE_SUPABASE_URL?.trim() || 'https://ofzixbpliejnaiyuspti.supabase.co'
-const chave = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() || import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || 'sb_publishable_oBYB7JoErnVaIkz_NeLSVA_y1_4uJ6X'
+import { PROJETO_SUPABASE_PADRAO } from './projetoSupabase'
+// O app publicado acha seu projeto sem variável de ambiente nenhuma, pelo padrão
+// de projetoSupabase.ts. O efeito colateral era que supabase nunca ficava null, e
+// com ele todo o caminho "sem nuvem" — que App.tsx, estado.ts e
+// ContaConfiguracoes.tsx já tratam inteiro: sem tela de login, perfil local
+// direto e o aviso "A conexão com a nuvem ainda não foi configurada" — era código
+// inalcançável. Quem constrói o app só para o próprio aparelho declara
+// VITE_SEM_BACKEND=1 e passa a usar esse caminho de verdade.
+const semBackend = ['1','true','sim'].includes(import.meta.env.VITE_SEM_BACKEND?.trim() ?? '')
+const url = semBackend ? '' : import.meta.env.VITE_SUPABASE_URL?.trim() || PROJETO_SUPABASE_PADRAO
+const chave = semBackend ? '' : import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() || import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || 'sb_publishable_oBYB7JoErnVaIkz_NeLSVA_y1_4uJ6X'
 export const supabase = url && chave ? createClient(url, chave, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
 }) : null

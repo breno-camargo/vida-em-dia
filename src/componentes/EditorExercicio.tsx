@@ -1,11 +1,12 @@
 import { recolherDetalhesSuavemente } from '../utilitarios/enquadrarDetalhes'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Painel } from './Painel'
 import { SelecionarDescanso } from './SelecionarDescanso'
 import { Rolagem } from './Rolagem'
 import { SelecionarSeries } from './SelecionarSeries'
 import type { Exercicio } from '../dados/modelos'
 import { repositorio } from '../dados/repositorio'
+import { useConfirmacao } from '../hooks/useConfirmacao'
 const pesosBarra = Array.from({ length: 201 }, (_, i) => i / 2)
 const grupos = ['Abdômen', 'Bíceps', 'Cardio', 'Costas', 'Glúteos', 'Ombros', 'Panturrilhas', 'Peito', 'Pernas', 'Tríceps']
 export function EditorExercicio({ exercicio, fechar }: { exercicio: Exercicio; fechar: () => void }) {
@@ -16,7 +17,13 @@ export function EditorExercicio({ exercicio, fechar }: { exercicio: Exercicio; f
   const [barraAberta, definirBarraAberta] = useState(false)
   const [barra, definirBarra] = useState(dados.peso_barra)
   const campo = (nome: keyof Exercicio, valor: string | number) => definir(atual => ({ ...atual, [nome]: valor }))
-  return <Painel titulo={exercicio.nome ? 'Editar exercício' : 'Novo exercício'} fechar={fechar} acao={<button type="submit" form={formularioId} className="botao-principal salvar-cabecalho" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</button>}><form id={formularioId} className="formulario editor-exercicio" onSubmit={async evento => {
+  const inicio = useRef(JSON.stringify(exercicio))
+  const { confirmar, dialogo } = useConfirmacao()
+  const solicitarFechamento = async () => {
+    if (salvando) return
+    if (JSON.stringify(dados) === inicio.current || await confirmar('As alterações deste exercício ainda não foram salvas. Deseja sair sem salvar?', 'Descartar alterações')) fechar()
+  }
+  return <Painel titulo={exercicio.nome ? 'Editar exercício' : 'Novo exercício'} fechar={() => void solicitarFechamento()} acao={<button type="submit" form={formularioId} className="botao-principal salvar-cabecalho" disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</button>}><form id={formularioId} className="formulario editor-exercicio" onSubmit={async evento => {
     evento.preventDefault(); definirSalvando(true); definirErro('')
     try {
       if (!dados.nome.trim()) throw new Error('Informe o nome do exercício.')
@@ -46,6 +53,7 @@ export function EditorExercicio({ exercicio, fechar }: { exercicio: Exercicio; f
     </fieldset>
     {erro && <p role="alert" className="erro">{erro}</p>}
   </form>
+  {dialogo}
   {barraAberta && <Painel titulo="Peso da barra" fechar={() => definirBarraAberta(false)}><p className="subtitulo-seletor">Deslize para escolher o peso em quilos</p><Rolagem valores={pesosBarra} inicial={dados.peso_barra} rotulo="KG" escolher={definirBarra} formatar={valor => valor.toLocaleString('pt-BR')} /><button type="button" className="botao-principal largura-total" onClick={() => { campo('peso_barra', barra); definirBarraAberta(false) }}>Confirmar · {barra.toLocaleString('pt-BR')} kg</button></Painel>}
   </Painel>
 }

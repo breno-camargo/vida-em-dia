@@ -51,6 +51,12 @@ export interface MedidaCorporal extends Registro {
 export interface AtividadeDiaria extends Registro {
   data: string; passos: number; calorias_gastas: number; tipo_dia: TipoDia
   meta_passos_aplicada: number; meta_calorias_gastas_aplicada: number
+  // O mesmo campo calorias_gastas significa "total do dia" no modo total_manual e
+  // "atividade extra" no modo soma. Sem guardar o modo vigente, trocar a opção
+  // reinterpretava todo o histórico de uma vez: um dia de 2500 kcal do relógio
+  // passava a somar treino e cardio por cima. Ausente em registro antigo, aí cai
+  // no modo da configuração, como era antes.
+  modo_calorias_gastas_aplicado?: 'soma' | 'total_manual'
 }
 export interface Feriado extends Registro { data: string; nome: string }
 export interface Nutrientes { kcal: number; proteina_g?: number; carbo_g?: number; gordura_g?: number; fibra_g?: number; sodio_mg?: number; acucares_g?: number }
@@ -95,6 +101,12 @@ export interface Configuracao extends Registro {
   sexo_calculo_energia?: 'masculino' | 'feminino'
   nivel_atividade_energia?: 'sedentaria' | 'leve' | 'moderada' | 'intensa'
 }
+// Única fonte da lista: validação de backup, importação e sincronização precisam
+// concordar. Quando ela foi duplicada, consumo_diario_meta ficou de fora de duas
+// cópias e um backup com duas metas no mesmo dia travava a sincronização.
+export const tabelasUnicasPorData = ['medidas_corporais', 'atividade_diaria', 'agua_dia', 'consumo_diario_meta'] as const
+export type TabelaUnicaPorData = typeof tabelasUnicasPorData[number]
+export const ehTabelaUnicaPorData = (nome: string): nome is TabelaUnicaPorData => (tabelasUnicasPorData as readonly string[]).includes(nome)
 export interface Tabelas {
   exercicios: Exercicio; fichas: Ficha; ficha_exercicios: FichaExercicio
   treinos: Treino; series_treino: SerieTreino; cardio_sessoes: CardioSessao

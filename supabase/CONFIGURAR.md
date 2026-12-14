@@ -2,7 +2,7 @@
 
 # Configurar a etapa 8 no Supabase
 
-Para preparar o segundo projeto de produção, seguir [RUNBOOK-PRODUCAO.md](../revisao/RUNBOOK-PRODUCAO.md). Este guia histórico é de staging e não autoriza aplicação remota. O runtime atual exige o secret EXPECTED_PROJECT_REF por projeto; o antigo STAGING_PROJECT_REF não é utilizado.
+Para preparar outro projeto, o que ainda vale das notas de cabeçalhos e CSP está em [SEGURANCA-HEADERS.md](../SEGURANCA-HEADERS.md) — inclusive a regra de acrescentar a origem ao `connect-src` no mesmo commit. O runbook completo saiu da árvore em 01/11/2026 e está em `/Users/pedrogbraz/projects/app-breno/vida-em-dia-revisao-local-20261101/RUNBOOK-PRODUCAO.md`, fora do repositório. Este guia histórico é de staging e não autoriza aplicação remota. O runtime atual exige o secret EXPECTED_PROJECT_REF por projeto; o antigo STAGING_PROJECT_REF não é utilizado.
 
 Use primeiro o projeto novo do Vida em Dia para TESTES. O selo `main / PRODUCTION` do Supabase identifica a branch do banco; não significa que o app publicado já esteja conectado. Não aplicar SQL a um banco com dados de produção sem revisar antes.
 
@@ -59,7 +59,7 @@ Aplique inicialmente ao ambiente Preview/branch `test`. Faça novo deploy após 
 14. Em dois aparelhos de teste, criar atividade/medida no mesmo dia com IDs diferentes; conferir Revisar registros, escolher deste aparelho ou da conta e verificar um único registro ativo. Os valores recusados ficam como exclusão lógica no JSON. A tabela conflitante aguarda a decisão, enquanto as outras podem avançar; último sync não avança integralmente com pendências de revisão.
 15. Alterar local/remoto durante a revisão e confirmar recusa da decisão antiga. Interromper o envio após a escolha e retomar sem duplicar a data. Conferir também duas abas com Web Locks; navegador sem essa proteção recusa sincronização/importação antes da escrita.
 
-As correções de 16/10 acrescentam a versão 2 do IndexedDB de sincronização, com diagnósticos de conflito e pausa de restauração. A migração é local e preserva vínculo/fila/recibos existentes; não exige reaplicar SQL no Supabase. [Detalhes, evidências e limites](../revisao/CORRECOES.md).
+As correções de 16/10 acrescentam a versão 2 do IndexedDB de sincronização, com diagnósticos de conflito e pausa de restauração. A migração é local e preserva vínculo/fila/recibos existentes; não exige reaplicar SQL no Supabase. Detalhes, evidências e limites em `/Users/pedrogbraz/projects/app-breno/vida-em-dia-revisao-local-20261101/CORRECOES.md`, fora do repositório desde 01/11/2026.
 
 A fila e os recibos usam um segundo IndexedDB, versionado separadamente (`vida-em-dia-sincronizacao`). O banco principal e backups antigos continuam compatíveis. Ao sincronizar, a fila é reconstruída a partir dos dados locais, portanto uma gravação local permanece recuperável mesmo se o app fechar antes de enfileirar. Envio em lotes de 100; leitura paginada de 200 por ID, completa em cada ciclo para não perder registros atrasados por relógio/cursor. Configurações de sync automático, último backup e último sync são do aparelho. Dados com IDs distintos na mesma data exigem revisão em vez de exclusão automática. Biblioteca já usada em dois aparelhos independentes pode conter exercícios com nomes iguais e IDs distintos; a mesclagem não os trata como o mesmo exercício.
 
@@ -81,3 +81,21 @@ O template de confirmação pronto para revisão está em `supabase/confirmar-ca
 Para homologação, usar a conta de teste autorizada pelo usuário, teste@example.com, em perfil/janela sem os dados da conta principal. Senha deve ser definida pelo usuário no app, sem enviar no chat. Não cadastrar automaticamente, não apagar dados da conta principal e não mesclar seu armazenamento com a conta de teste.
 
 Fontes: https://supabase.com/docs/reference/javascript/auth-signup e https://supabase.com/docs/guides/auth/auth-email-templates . Envio real, confirmação, reenvio e recuperação ainda precisam de homologação no projeto configurado.
+
+## Destravar uma conta com exclusão interrompida — adicionado em 01/11/2026
+
+`supabase/functions/_shared/handlers.ts` grava `vida_em_dia_exclusao_conta` **antes** de destruir qualquer coisa: `marcar(id,'storage')` e só então `apagarStorage`. A política restritiva `conta_ativa`, presente em todas as tabelas, passa a recusar leitura e escrita no mesmo instante. Se o passo seguinte falha — Storage fora, rede, token de serviço expirado — a linha fica para trás e a conta está morta: a tabela tem RLS ligada e nenhuma política, e a mensagem que o usuário vê ("Repita a exclusão para concluir") só serve a quem **ainda** quer excluir. Quem desistiu, ou quem tropeça num erro que se repete, perde o acesso aos próprios dados na nuvem.
+
+A migração `202611010002_cancelar_exclusao.sql` acrescenta `public.vida_em_dia_cancelar_exclusao(conta uuid, forcar boolean default false)`. Ela devolve a etapa em que a exclusão havia parado, ou `null` quando não havia exclusão alguma, e também zera `vida_em_dia_tentativas_exclusao` — senão o usuário reencontra o limite de 15 minutos na primeira coisa que tentar fazer depois de recuperar a conta.
+
+A tranca continua deliberada. A função é `security invoker` e nada nela é concedido a `authenticated`: nem o próprio dono da conta a executa. É ferramenta de operador, com `service_role`, como o resto das tabelas de controle.
+
+```sql
+select public.vida_em_dia_cancelar_exclusao('<uuid-da-conta>');
+```
+
+Por padrão ela cancela **somente** a etapa `storage`, a única em que o Postgres e o `auth` estão intactos (`marcar('dados')` acontece antes de `apagarLinhas`, e `marcar('auth')` antes de `apagarAuth`). Nas etapas `dados` e `auth` ela recusa com a etapa na mensagem e exige `forcar => true`: destravar em silêncio uma conta cujas linhas já foram apagadas pela metade esconderia destruição real. Antes de forçar, conferir o que sobrou das tabelas daquela conta e avisar o usuário — o aparelho dele ainda tem os dados locais, e é deles que a conta volta a se reconstruir pelo sync.
+
+Os objetos de Storage podem ter sido apagados em parte mesmo na etapa `storage`. As fotos também existem localmente e sobem de novo no sync seguinte; o que não volta é foto que só existia na nuvem.
+
+Coberto por `src/sincronizacao/eliminacaoSql.test.ts` em PGlite, com contas sintéticas. **Nada disso foi executado no projeto remoto.**

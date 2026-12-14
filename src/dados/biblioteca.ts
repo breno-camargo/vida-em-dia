@@ -1,6 +1,7 @@
 import { exerciciosPesoCorporal } from './pesoCorporal'
 import { banco, tabela } from './banco'
 import { criarRegistro } from './repositorio'
+import { eliminado } from './retencao'
 import { aliasesCatalogo, catalogoAmpliado } from './catalogoAmpliado'
 
 const normalizar = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').trim()
@@ -30,7 +31,13 @@ export async function ampliarBiblioteca() {
     const config = await tabela('configuracoes').where('chave').equals('principal').first()
     if (!config) throw new Error('Aguarde a inicialização do app.')
     const existentes = await tabela('exercicios').toArray()
-    const nomes = new Set(existentes.map(e => chaveNome(e.nome)))
+    // O eliminado é um tombstone de 4 campos, sem nome: chaveNome(undefined)
+    // lançava "Cannot read properties of undefined (reading 'normalize')" e
+    // derrubava "Ampliar catálogo" para sempre em qualquer catálogo que já
+    // tivesse um exercício removido há mais de 30 dias — a purga de retenção
+    // roda a cada abertura do espaço. O id fica na lista mesmo assim, senão o
+    // add colide com a chave que o tombstone ainda ocupa.
+    const nomes = new Set(existentes.filter(e => !eliminado(e)).map(e => chaveNome(e.nome)))
     const ids = new Set(existentes.map(e => e.id))
     let adicionados = 0
     for (const { nome, grupo, id } of catalogo) {

@@ -19,7 +19,7 @@ export async function registrarReferenciaHoje() {
     const config = (await repositorio('configuracoes').listar()).find(c => c.chave === 'principal')
     if (!config) return
     const feriados = await repositorio('feriados').listar()
-    const tipo = tipoDia(data, feriados, config.descanso_por_data?.[data] === true)
+    const tipo = tipoDia(data, feriados, config.descanso_por_data?.[data])
     const peso = pesoParaEnergia(await repositorio('medidas_corporais').listar(), data)?.peso
     const referencia = referenciaAlimentar(config, peso, tipo, data)
     const repo = repositorio('consumo_diario_meta')

@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { iniciarTreino, adicionarExercicio } from './treinos'
+import { iniciarTreino, adicionarExercicio, concluirSerie } from './treinos'
 import { salvarFicha } from './fichas'
 
 import { beforeEach, expect, test } from 'vitest'
@@ -119,6 +119,9 @@ test('use o último peso não excluído ao salvar um treino', async () => {
   await repositorio('medidas_corporais').apagar(apagada.id)
   const id = await iniciarTreino()
   await adicionarExercicio((await tabela('treinos').get(id))!, ex)
+  // O gasto passou a exigir série concluída: montar a ficha e abandonar o
+  // treino não é esforço. O que este teste prova continua intacto.
+  await concluirSerie((await tabela('series_treino').where('treino_id').equals(id).toArray())[0])
   await tabela('treinos').update(id, { inicio: new Date(Date.now() - 60 * 60000).toISOString() })
   const ficha = { ...criarRegistro(), nome: 'Outra', ordem: 0 }
   await salvarFicha(ficha, [{ ...criarRegistro(), ficha_id: ficha.id, exercicio_id: ex.id, ordem: 0, series_planejadas: 1, descanso_segundos: 90 }])
@@ -135,6 +138,9 @@ test('calcule calorias pelo tempo real mesmo num treino com menos de um minuto',
   await salvarMedida(medida('2026-01-01', 70))
   const id = await iniciarTreino()
   await adicionarExercicio((await tabela('treinos').get(id))!, ex)
+  // O gasto passou a exigir série concluída: montar a ficha e abandonar o
+  // treino não é esforço. O que este teste prova continua intacto.
+  await concluirSerie((await tabela('series_treino').where('treino_id').equals(id).toArray())[0])
   await tabela('treinos').update(id, { inicio: new Date(Date.now() - 20000).toISOString() })
   const ficha = { ...criarRegistro(), nome: 'Outra curta', ordem: 0 }
   await salvarFicha(ficha, [{ ...criarRegistro(), ficha_id: ficha.id, exercicio_id: ex.id, ordem: 0, series_planejadas: 1, descanso_segundos: 90 }])

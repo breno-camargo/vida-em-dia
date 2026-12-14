@@ -43,16 +43,23 @@ describe('SelecionarNumero (renderização e regressão)', () => {
     )
     // Não renderiza o subtítulo estático
     expect(html).not.toContain('Deslize e confirme para aplicar.')
-    // Renderiza alternador com abas e papéis de acessibilidade
+    // Renderiza alternador com papéis de acessibilidade. Não é role="tab": sem
+    // tabpanel, aria-controls nem navegação por setas, o padrão correto para um
+    // controle segmentado é role="group" + aria-pressed, como nos irmãos
+    // SelecionarDuracao, SelecionarDistancia e ValorMedida.
     expect(html).toContain('alternador-seletor')
-    expect(html).toContain('role="tab"')
+    expect(html).toContain('role="group"')
+    expect(html).not.toContain('role="tab"')
+    expect(html).toContain('aria-pressed')
     expect(html).toContain('Rolar')
     expect(html).toContain('Digitar')
     // Renderiza atalhos rápidos com o incremento de 10 bpm
     expect(html).toContain('-10 bpm')
     expect(html).toContain('+10 bpm')
-    // Renderiza botão "Não informar" pois é opcional
-    expect(html).not.toContain('Não informar')
+    // Renderiza botão "Não informar" pois é opcional. A asserção estava invertida
+    // em relação a este comentário: sem o botão, limpar o valor só era possível
+    // pelo ✕/Esc/arraste, que se anunciam como fechar e apagavam o valor sem aviso.
+    expect(html).toContain('Não informar')
     expect(html).toContain('salvar-cabecalho')
   })
 

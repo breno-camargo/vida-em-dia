@@ -20,7 +20,7 @@ export function SelecionarValores({ reps, peso, titulo, permitirProximas = false
     <p className="valor-escolhido">{repeticoes} reps{!semPeso && ` · ${(inteiro + fracao).toLocaleString('pt-BR')} kg`}</p>
     {permitirProximas && <label className="aplicar-proximas"><input type="checkbox" checked={proximas} disabled={ocupado} onChange={e => definirProximas(e.target.checked)} /><span><strong>Aplicar às próximas séries</strong><small>Somente às que ainda não foram concluídas.</small></span></label>}
     {erro && <p role="alert" className="erro">{erro}</p>}
-    <button className="botao-principal largura-total" disabled={ocupado} onClick={async () => { definirOcupado(true); try { await confirmar(repeticoes, semPeso ? 0 : inteiro + fracao, proximas); fechar() } catch (error) { definirErro(error instanceof Error ? error.message : 'Não foi possível salvar os valores.') } finally { definirOcupado(false) } }}>Confirmar valores</button>
+    <button type="button" className="botao-principal largura-total" disabled={ocupado} onClick={async () => { definirOcupado(true); try { await confirmar(repeticoes, semPeso ? 0 : inteiro + fracao, proximas); fechar() } catch (error) { definirErro(error instanceof Error ? error.message : 'Não foi possível salvar os valores.') } finally { definirOcupado(false) } }}>Confirmar valores</button>
   </div></Painel>
 }
 

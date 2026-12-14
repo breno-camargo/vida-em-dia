@@ -1,3 +1,75 @@
+## 13/12/2026 — revisão adicional local (`fix/revisao-auditoria-perdas`)
+
+- Corrigida a divergência entre a eliminação do cliente e a purga SQL: eliminar exercício do catálogo preserva séries, itens de treino e cardio ativos; eliminar treino preserva cardio ativo vinculado. Regressão executa migrations em PostgreSQL sintético e confere conteúdo sobrevivente.
+- Primeira abertura sem referência prévia de retenção apenas registra a data e adia a purga. Regressões cobrem relógio adiantado e retomada normal da limpeza. A purga reconfere o estado do registro dentro da transação antes de eliminar.
+- Confirmado por testes: exercícios novos iniciam com barra zero; valores personalizados e zero explícito do histórico são respeitados.
+- Limitação mantida: datas incorretas persistentes em várias aberturas ainda não têm uma fonte confiável de tempo offline. Adiar a primeira purga não equivale a validar o relógio pelo servidor.
+- Trabalho em checkout isolado; nenhuma migration remota, push ou merge. A IA em stand-by no checkout original não foi alterada.
+
+## 01/11/2026 — rodada de correções de auditoria (branch `correcoes/auditoria-20261101`)
+
+Seis etapas, sem push, sem merge em main, sem SQL remoto, só dados sintéticos.
+Nenhuma conta ou backup real do usuário foi usado. Validação final: typecheck 0,
+lint 0, **493 testes em 84 arquivos**, build 0.
+
+- **Etapa 1** `3682f7d` `522741d` `ba4bdc1` — dados do cliente, sincronização e backup.
+- **Etapa 2** `d5c2d2c` — migração SQL nova (`202611010001_correcoes_auditoria.sql`,
+  **não aplicada remotamente**) e Edge Functions.
+- **Etapa 3** `4fd2060` `ae472a4` — interface, acessibilidade e PWA. O foco inicial
+  dos painéis passou a usar `data-foco-inicial`: ler `[autofocus]` nunca funcionou,
+  porque o React não emite o atributo e o `focus()` do commit cai num `<dialog>`
+  ainda fechado. Esc tratado no `onKeyDown` porque o Chrome só honra
+  `preventDefault()` no evento `cancel` havendo ativação do usuário.
+- **Etapa 4** `9a60081` — lógica de domínio. Inclui as duas perdas permanentes de
+  dados: a cascata de eliminação levava histórico ativo, e importar o legado
+  substituía o perfil inteiro. Ver a mensagem do commit.
+- **Etapa 5** `0c21b8b` — configuração, CSP, documentação e saída de `revisao/` da árvore.
+- **Etapa 6** `75038a0` `80a24b0` `e430675` `193879e` — a lista que estava pendente
+  abaixo, fechada no mesmo dia. Ver as mensagens dos commits.
+
+### Pendências de código desta auditoria: fechadas na Etapa 6
+
+Cada item foi corrigido com teste de regressão cuja não-vacuidade foi provada
+neutralizando a correção e registrando a falha exata.
+
+- Barra do cadastro honrada na primeira execução, sem inventar carga antes de
+  digitar. `Exercicio.peso_barra` era escrito pela interface e lido por ninguém.
+- `SerieTreino.recorde` recalculado quando a série concluída é editada; a gravação
+  da série saiu da tela para `salvarSerieDoTreino`, na camada de dados.
+- Natação por piscina passa a derivar `distancia_km`, com precedência da distância
+  informada à mão.
+- `meta_treinos_semana` editável nas metas e com progresso da semana em Evolução.
+- `vida_em_dia_cancelar_exclusao` na migração `202611010002` (**não aplicada
+  remotamente**), só `service_role`, cancelando por padrão apenas a etapa em que
+  nada foi destruído. Procedimento em `supabase/CONFIGURAR.md`.
+- Desempenho: Evolução saiu de 3,3 s para 2,5 ms com 300 treinos de 12 séries;
+  Cardio e a busca deixaram de ser quadráticos; `purgarRemovidos` usa o índice
+  `apagado_em` e não abre transação de escrita quando nada venceu.
+- Retenção continua sem âncora de servidor — não há hora certa offline —, mas o
+  relógio efetivo da purga agora é o da abertura anterior e a marca avança no
+  máximo uma janela por abertura. Um salto de relógio não vale na abertura em que
+  aparece. **Limitação registrada:** um relógio adiantado que persista por várias
+  aberturas ainda alcança as remoções recentes.
+- Também fechados: aviso de total parcial de nutrientes, `fibra_g` deixando de
+  colapsar em 0, colisão de data única abortando a importação legada inteira,
+  backup de versão anterior recusado por campos de perfil ausentes, ícone maskable
+  sem zona de segurança, e remoção do modelo de card `classico`, que não tinha
+  chamador de produção.
+- Decidido **não** alterar: `validarSerie` segue sem exigir o passo de 0,25 kg
+  (recusá-lo tornaria série vinda de importação legada impossível de editar, até
+  para corrigir a própria carga) e a recusa global de `importarBackup` a duas
+  linhas ativas na mesma data (intencional, com testes próprios). Restaurar um
+  **arquivo** de backup em modo mesclar depois de abrir a tela Comida ainda sofre
+  a mesma colisão por data: é a mesma classe de problema, por outra porta, e mudar
+  aquela semântica é decisão de produto.
+
+### Pendente de operação, não de código
+
+- **CSP aplicada em configuração, não publicada.** Ver SEGURANCA-HEADERS.md: o que
+  foi verificado em navegador real, e o que continua sem homologação na Vercel.
+
+> **01/11/2026 — `revisao/` saiu da árvore.** Os caminhos `revisao/...` citados abaixo são históricos: os arquivos estão preservados em `/Users/pedrogbraz/projects/app-breno/vida-em-dia-revisao-local-20261101`, fora do repositório, e no histórico do git. Remover documentos num commit novo **não** os remove do histórico, então isto não é uma medida de privacidade retroativa. O que ainda vale das notas de cabeçalhos e CSP foi trazido para SEGURANCA-HEADERS.md, inclusive a CSP ter passado de Report-Only a aplicada e o que continua sem homologação na Vercel.
+
 > Nota atual em 26/10/2026: documento historico. Recursos publicados e proxima sequencia estao em [docs/PLANO.md](docs/PLANO.md) e [docs/TESTES-CONFIABILIDADE.md](docs/TESTES-CONFIABILIDADE.md). Agua e alimentacao ja foram publicadas. Produção usa o banco anteriormente aprovado pelo usuario; nao tratar a previa como isolamento de banco. Um Supabase separado para carga ainda precisa ser criado. As restricoes de publicacao e configuracoes abaixo pertencem as datas registradas e nao substituem o estado atual.
 
 # Retomada — 22/10/2026

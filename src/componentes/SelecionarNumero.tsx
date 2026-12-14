@@ -31,7 +31,7 @@ export function SelecionarNumero({
   const [ocupado, definirOcupado] = useState(false)
   const [erro, definirErro] = useState('')
   const [modo, definirModo] = useState<'rolar' | 'digitar'>('rolar')
-  const inputId = useId()
+  const inputId = useId(), erroId = useId()
 
   const aplicar = async (v?: number) => {
     definirOcupado(true)
@@ -167,14 +167,13 @@ export function SelecionarNumero({
         : `${numero.toLocaleString('pt-BR')} ${unidade}`
 
   return (
-    <Painel titulo={titulo} fechar={() => { if (!ocupado) { if (opcional) void aplicar(undefined); else fechar() } }} acao={<button type="button" className="botao-principal salvar-cabecalho" disabled={ocupado} onClick={handleConfirmar}>Salvar</button>}>
+    <Painel titulo={titulo} fechar={() => { if (!ocupado) fechar() }} acao={<button type="button" className="botao-principal salvar-cabecalho" disabled={ocupado} onClick={handleConfirmar}>Salvar</button>}>
       {permitirDigitar ? (
         <div className="cabecalho-seletor-numero">
-          <div className="alternador-seletor" role="tablist" aria-label="Modo de seleção">
+          <div className="alternador-seletor" role="group" aria-label="Modo de seleção">
             <button
               type="button"
-              role="tab"
-              aria-selected={modo === 'rolar'}
+              aria-pressed={modo === 'rolar'}
               className={`opcao-seletor${modo === 'rolar' ? ' selecionada' : ''}`}
               onClick={() => mudarModo('rolar')}
             >
@@ -182,8 +181,7 @@ export function SelecionarNumero({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={modo === 'digitar'}
+              aria-pressed={modo === 'digitar'}
               className={`opcao-seletor${modo === 'digitar' ? ' selecionada' : ''}`}
               onClick={() => mudarModo('digitar')}
             >
@@ -239,6 +237,9 @@ export function SelecionarNumero({
                 }
               }}
               autoFocus
+              data-foco-inicial
+              aria-invalid={!!erro}
+              aria-describedby={erro ? erroId : undefined}
             />
             <span className="unidade-input">{unidade}</span>
           </div>
@@ -301,7 +302,8 @@ export function SelecionarNumero({
       )}
 
       <p className="valor-escolhido">{valorFormatado}</p>
-      {erro && <p className="erro" role="alert">{erro}</p>}
+      {erro && <p id={erroId} className="erro" role="alert">{erro}</p>}
+      {opcional && <button type="button" className="botao-secundario" disabled={ocupado} onClick={() => void aplicar(undefined)}>Não informar</button>}
     </Painel>
   )
 }

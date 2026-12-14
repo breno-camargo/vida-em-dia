@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/conferir-csp.mjs && tsc -b && vite build",
+    "verificar:csp": "node scripts/conferir-csp.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "tsc -b && tsc -p tsconfig.edge.json",

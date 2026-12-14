@@ -27,13 +27,19 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         display: 'standalone',
+        // Só vale no Android com o app instalado. iOS e navegador ignoram: não
+        // confie nisto para travar a orientação da tela.
         orientation: 'portrait',
         theme_color: '#101714',
         background_color: '#101714',
         icons: [
           { src: '/icons/icone-claro-final-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icons/icone-claro-final-512.png', sizes: '512x512', type: 'image/png' },
-          { src: '/icons/icone-claro-final-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+          // O maskable era o mesmo arquivo do ícone normal: o logo ocupa ~73%
+          // da arte, quase encostando no limite de 80% da zona de segurança, e
+          // as máscaras do Android cortam o que passar disso. Este arquivo tem
+          // o logo reduzido para ~58% sobre fundo opaco de borda a borda.
+          { src: '/icons/icone-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
         ]
       },
       workbox: {

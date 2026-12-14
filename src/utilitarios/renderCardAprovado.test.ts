@@ -23,7 +23,9 @@ function contexto() {
 }
 
 test('mesmos comandos de desenho do protótipo aprovado nos quatro cenários e três modelos', () => {
-  const html = readFileSync('revisao/prototipo-cards/index.html', 'utf8')
+  // O protótipo aprovado é insumo deste teste, não nota de auditoria: por isso
+  // ficou no repositório quando revisao/ saiu da árvore, em docs/.
+  const html = readFileSync('docs/prototipo-cards/index.html', 'utf8')
   const script = html.match(/<script\b[^>]*>([\s\S]*?)<\/script>/)?.[1]
   if (!script) throw new Error('Protótipo sem script')
   const vm = createContext({ document: { getElementById: () => ({ addEventListener() {} }) }, window: {} })

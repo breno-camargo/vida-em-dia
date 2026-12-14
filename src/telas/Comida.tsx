@@ -14,14 +14,16 @@ import { referenciaAlimentar, registrarReferenciaHoje } from '../dados/referenci
 import { pesoParaEnergia } from '../dados/energia'
 import { tipoDia } from '../dados/atividade'
 import { alimentosComuns } from '../dados/alimentosComuns'
-import { agruparAlimentosRefeicao, lerGramas, nomeAlimento, salvarAlimentoPessoal, excluirAlimentoPessoal, alterarVisibilidadeAlimentosComuns } from '../dados/alimentacao'
+import { agruparAlimentosRefeicao, lerGramas, nomeAlimento, rotuloReferencia, somaNutriente, lerNutrienteOpcional, totalParcial, salvarAlimentoPessoal, excluirAlimentoPessoal, alterarVisibilidadeAlimentosComuns } from '../dados/alimentacao'
 import { novaMedida, dataMedida, formatarDataMedida } from '../dados/medidas'
 import type { MedidaCorporal, AlimentoFavorito, RefeicaoDia } from '../dados/modelos'
 
 const refeicoes = ['Café da manhã', 'Almoço', 'Jantar', 'Lanche', 'Pré-treino']
 const nutrientesRefeicao = [['proteina_g', 'Proteína', 'g'], ['carbo_g', 'Carboidratos', 'g'], ['gordura_g', 'Gorduras totais', 'g'], ['fibra_g', 'Fibras', 'g'], ['acucares_g', 'Açúcares totais', 'g'], ['sodio_mg', 'Sódio', 'mg']] as const
+const nutrientesDia = [['proteina_g', 'Proteína', 'g'], ['carbo_g', 'Carboidratos', 'g'], ['fibra_g', 'Fibras', 'g'], ['gordura_g', 'Gorduras totais', 'g'], ['acucares_g', 'Açúcares totais', 'g'], ['sodio_mg', 'Sódio', 'mg']] as const
 const nenhumAlimento: AlimentoFavorito[] = []
 const formatar = (valor: number, casas = 0) => valor.toLocaleString('pt-BR', { maximumFractionDigits: casas, minimumFractionDigits: casas })
+const medido = (valor: number | undefined, unidade: string) => valor === undefined ? '—' : `${formatar(valor, 1)} ${unidade}`
 const decimal = lerGramas
 const textoBusca = (valor: string) => valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR')
 
@@ -56,21 +58,18 @@ export function Comida() {
   const pessoais = useLiveQuery(() => repositorio('alimentos_favoritos').listar(), [], nenhumAlimento)
   const config = useLiveQuery(async () => (await repositorio('configuracoes').listar()).find(c => c.chave === 'principal'))
   const feriados = useLiveQuery(() => repositorio('feriados').listar(), [], [])
-  const tipoMeta = tipoDia(data, feriados, config?.descanso_por_data?.[data] === true)
+  const tipoMeta = tipoDia(data, feriados, config?.descanso_por_data?.[data])
   const medidas = useLiveQuery(() => repositorio('medidas_corporais').listar(), [], [])
   const referencias = useLiveQuery(() => repositorio('consumo_diario_meta').listar(), [], [])
   useEffect(() => { if (config) void registrarReferenciaHoje().catch(() => setErro('Não foi possível guardar a referência alimentar do dia.')) }, [config, medidas, feriados, hoje])
   const historica = referencias.find(r => r.data === data)
-  const referencia = data === hoje ? referenciaAlimentar(config, pesoParaEnergia(medidas, data)?.peso, tipoMeta, data) : { kcal: historica?.meta_kcal_aplicada ?? 0, origem: historica?.origem_meta ?? 'manual' }
+  const referencia = data === hoje ? referenciaAlimentar(config, pesoParaEnergia(medidas, data)?.peso, tipoMeta, data) : { kcal: historica?.meta_kcal_aplicada ?? 0, origem: historica?.origem_meta }
+  const rotuloMeta = rotuloReferencia(referencia.origem)
   const metaDia = referencia.kcal
   const comunsVisiveis = alimentosComuns.filter(a => !config?.alimentos_comuns_ocultos?.includes(a.id))
   const alimentosCatalogo = (listaAlimentos === 'meus' ? pessoais : [...pessoais, ...comunsVisiveis]).filter(a => (listaAlimentos !== 'tipo' || !tipoCadastro || tipoAlimento(a) === tipoCadastro) && textoBusca(nomeAlimento(a)).includes(textoBusca(buscaCadastro.trim())))
   const doDia = registros.filter(r => r.data === data).sort((a, b) => b.horario.localeCompare(a.horario))
-  const totais = doDia.reduce((s, r) => ({ kcal: s.kcal + r.kcal, proteina_g: s.proteina_g + (r.proteina_g ?? 0), carbo_g: s.carbo_g + (r.carbo_g ?? 0), gordura_g: s.gordura_g + (r.gordura_g ?? 0), fibra_g: s.fibra_g + (r.fibra_g ?? 0) }), { kcal: 0, proteina_g: 0, carbo_g: 0, gordura_g: 0, fibra_g: 0 })
-  const comSodio = doDia.filter(r => r.sodio_mg !== undefined)
-  const comAcucares = doDia.filter(r => r.acucares_g !== undefined)
-  const acucaresDia = comAcucares.reduce((s,r) => s + (r.acucares_g ?? 0), 0)
-  const sodioDia = comSodio.reduce((s, r) => s + (r.sodio_mg ?? 0), 0)
+  const kcalDia = doDia.reduce((s, r) => s + r.kcal, 0)
   function abrirRefeicao(grupo?: string, anteriores?: RefeicaoDia[]) {
     setErro(''); setEditorRefeicao({ data, grupo, anteriores })
   }
@@ -98,17 +97,25 @@ export function Comida() {
     evento.preventDefault(); if (salvando) return; setErro('')
     const base = decimal(baseNova)
     const valores = Object.fromEntries(Object.entries(nutrientesNovos).map(([chave, valor]) => [chave, decimal(valor)])) as Record<string, number>
-    if (!nutrientesNovos.fibra_g.trim()) valores.fibra_g = 0
-    if (!nomeNovo.trim() || nomeNovo.trim().length > 100 || marcaNova.trim().length > 100 || !Number.isFinite(base) || base <= 0 || base > 5000 || ['kcal', 'proteina_g', 'carbo_g', 'gordura_g', 'fibra_g'].some(c => !Number.isFinite(valores[c]) || valores[c] < 0 || valores[c] > 10000) || !nutrientesNovos.kcal || !nutrientesNovos.proteina_g || !nutrientesNovos.carbo_g) {
-      setErro('Preencha nome, porção base, calorias, proteína, carboidratos e gorduras com valores válidos. Use 0 quando não houver o nutriente.'); return
+    if (!nomeNovo.trim() || nomeNovo.trim().length > 100 || marcaNova.trim().length > 100 || !Number.isFinite(base) || base < 0.1 || base > 5000 || ['kcal','proteina_g', 'carbo_g', 'gordura_g'].some(c => !Number.isFinite(valores[c]) || valores[c] < 0 || valores[c] > 10000) || !nutrientesNovos.kcal || !nutrientesNovos.proteina_g || !nutrientesNovos.carbo_g) {
+      setErro('Preencha nome, porção base, calorias, proteína, carboidratos e gorduras com valores válidos. A porção base vai de 0,1 g a 5.000 g. Use 0 quando não houver o nutriente.'); return
     }
-    const acucares = nutrientesNovos.acucares_g.trim() ? decimal(nutrientesNovos.acucares_g) : undefined
-    if (acucares !== undefined && (!Number.isFinite(acucares) || acucares < 0)) { setErro('Informe os açúcares totais em g ou deixe vazio.'); return }
-    const sodio = nutrientesNovos.sodio_mg.trim() ? decimal(nutrientesNovos.sodio_mg) : undefined
-    if (sodio !== undefined && (!Number.isFinite(sodio) || sodio < 0)) { setErro('Informe o sódio em mg ou deixe o campo vazio.'); return }
+    // Tetos como os dos outros nutrientes: sem eles, um valor absurdo de rótulo
+    // estoura o cálculo da porção e grava Infinity na refeição.
+    // Fibra vazia virava 0 e "0 g medido" ficava indistinguível de "não informei":
+    // no total do dia a fibra desconhecida de um alimento entrava como zero calado.
+    // Agora segue sódio e açúcares, que já preservavam a ausência.
+    const fibra = lerNutrienteOpcional(nutrientesNovos.fibra_g, 10000)
+    if (fibra === null) { setErro('Informe as fibras em g, até 10.000, ou deixe o campo vazio.'); return }
+    const acucares = lerNutrienteOpcional(nutrientesNovos.acucares_g, 10000)
+    if (acucares === null) { setErro('Informe os açúcares totais em g, até 10.000, ou deixe vazio.'); return }
+    const sodio = lerNutrienteOpcional(nutrientesNovos.sodio_mg, 100000)
+    if (sodio === null) { setErro('Informe o sódio em mg, até 100.000, ou deixe o campo vazio.'); return }
     setSalvando(true)
     try {
-      const alimento: AlimentoFavorito = { ...(alimentoEmEdicao ?? criarRegistro()), nome: nomeNovo.trim(), tipo_alimento: tipoNovo, marca: marcaNova.trim(), porcao: `${formatar(base, 1)} g`, base_quantidade_g: base, fonte: 'pessoal', vezes_usado: alimentoEmEdicao?.vezes_usado ?? 0, kcal: valores.kcal, proteina_g: valores.proteina_g, carbo_g: valores.carbo_g, gordura_g: valores.gordura_g, fibra_g: valores.fibra_g }
+      const alimento: AlimentoFavorito = { ...(alimentoEmEdicao ?? criarRegistro()), nome: nomeNovo.trim(), tipo_alimento: tipoNovo, marca: marcaNova.trim(), porcao: `${formatar(base, 1)} g`, base_quantidade_g: base, fonte: 'pessoal', vezes_usado: alimentoEmEdicao?.vezes_usado ?? 0, kcal: valores.kcal, proteina_g: valores.proteina_g, carbo_g: valores.carbo_g, gordura_g: valores.gordura_g }
+      if (fibra !== undefined) alimento.fibra_g = fibra
+      else delete alimento.fibra_g
       if (acucares !== undefined) alimento.acucares_g = acucares
       else delete alimento.acucares_g
       if (sodio !== undefined) alimento.sodio_mg = sodio
@@ -141,12 +148,13 @@ export function Comida() {
       if (!lista.length) return null
       const agrupados = agruparAlimentosRefeicao(lista)
       const kcal = lista.reduce((s, r) => s + r.kcal, 0)
-      return <details className="painel comida-refeicao" key={grupo} onToggle={enquadrarDetalhes}><summary onClick={recolherDetalhesSuavemente}><h3>{grupo}</h3><span>{agrupados.length} {agrupados.length === 1 ? 'alimento' : 'alimentos'}</span><strong>{formatar(kcal)} kcal</strong><ChevronDown size={18} aria-hidden="true" /></summary><div className="comida-total-refeicao" aria-label={`Total nutricional de ${grupo}`}><span className="etiqueta">Total da refeição</span><div className="comida-macros">{nutrientesRefeicao.map(([campo, nome, unidade]) => <span key={campo}>{nome}<strong>{lista.every(r => r[campo] !== undefined) ? `${formatar(lista.reduce((s, r) => s + (r[campo] ?? 0), 0), 1)} ${unidade}` : '—'}</strong></span>)}</div></div>{agrupados.map(registro => <article className="comida-item" key={registro.id}><div><strong>{registro.alimento_nome ?? registro.descricao}</strong><span>{registro.horario} · {registro.quantidade_g !== undefined ? `${formatar(registro.quantidade_g, 1)} g` : 'porção registrada'}</span><small>{formatar(registro.kcal)} kcal · P {formatar(registro.proteina_g ?? 0, 1)} g · C {formatar(registro.carbo_g ?? 0, 1)} g · Fibra {formatar(registro.fibra_g ?? 0, 1)} g · Açúcares {registro.acucares_g !== undefined ? `${formatar(registro.acucares_g, 1)} g` : '—'} · Sódio {registro.sodio_mg !== undefined ? `${formatar(registro.sodio_mg, 1)} mg` : "—"}</small></div></article>)}<div className="comida-acoes-alimento"><button type="button" className="botao-secundario" onClick={() => abrirRefeicao(grupo, lista)}>Editar refeição</button><button type="button" className="botao-secundario" onClick={() => abrirRefeicao(grupo)}>Adicionar alimento</button></div></details>
+      return <details className="painel comida-refeicao" key={grupo} onToggle={enquadrarDetalhes}><summary onClick={recolherDetalhesSuavemente}><h3>{grupo}</h3><span>{agrupados.length} {agrupados.length === 1 ? 'alimento' : 'alimentos'}</span><strong>{formatar(kcal)} kcal</strong><ChevronDown size={18} aria-hidden="true" /></summary><div className="comida-total-refeicao" aria-label={`Total nutricional de ${grupo}`}><span className="etiqueta">Total da refeição</span><div className="comida-macros">{nutrientesRefeicao.map(([campo, nome, unidade]) => <span key={campo}>{nome}<strong>{medido(somaNutriente(lista, campo), unidade)}</strong></span>)}</div>{totalParcial(lista, nutrientesRefeicao) && <p className="nota-resumo">Total parcial: há alimentos sem todos os nutrientes informados.</p>}</div>{agrupados.map(registro => <article className="comida-item" key={registro.id}><div><strong>{registro.alimento_nome ?? registro.descricao}</strong><span>{registro.horario} · {registro.quantidade_g !== undefined ? `${formatar(registro.quantidade_g, 1)} g` : 'porção registrada'}</span><small>{formatar(registro.kcal)} kcal · P {medido(registro.proteina_g, 'g')} · C {medido(registro.carbo_g, 'g')} · Fibra {medido(registro.fibra_g, 'g')} · Açúcares {medido(registro.acucares_g, 'g')} · Sódio {medido(registro.sodio_mg, 'mg')}</small></div></article>)}<div className="comida-acoes-alimento"><button type="button" className="botao-secundario" onClick={() => abrirRefeicao(grupo, lista)}>Editar refeição</button><button type="button" className="botao-secundario" onClick={() => abrirRefeicao(grupo)}>Adicionar alimento</button></div></details>
     })}
     <section className="painel comida-resumo" aria-label="Resumo nutricional do dia">
-      <div className="comida-resumo-topo"><div><span>Total do dia</span><strong>{formatar(totais.kcal)} <small>kcal</small></strong></div><span>{doDia.length} {doDia.length === 1 ? 'item' : 'itens'}</span></div>
-      <div className="comida-meta-diaria" aria-live="polite">{metaDia > 0 ? <><span>{referencia.origem === 'manutencao' ? 'Referência estimada de manutenção' : 'Meta'}: <strong>{formatar(metaDia)} kcal</strong></span><strong>{Math.round(totais.kcal) === Math.round(metaDia) ? (referencia.origem === 'manutencao' ? 'Referência atingida' : 'Meta atingida') : totais.kcal < metaDia ? 'Restam ' + formatar(metaDia - totais.kcal) + ' kcal' : formatar(totais.kcal - metaDia) + (referencia.origem === 'manutencao' ? ' kcal acima da referência' : ' kcal acima da meta')}</strong><progress aria-label="Consumo em relação à referência alimentar" max={metaDia} value={Math.min(totais.kcal, metaDia)} /></> : <><span>{data === hoje ? 'Complete seu perfil e rotina para estimar a manutenção, ou defina uma meta.' : 'Sem referência alimentar registrada para este dia.'}</span><button type="button" className="botao-secundario" onClick={() => setMetaAberta(true)}>Definir meta</button></>}</div>
-      <div className="comida-macros"><span>Proteína<strong>{formatar(totais.proteina_g, 1)} g</strong></span><span>Carboidratos<strong>{formatar(totais.carbo_g, 1)} g</strong></span><span>Fibras<strong>{formatar(totais.fibra_g, 1)} g</strong></span><span>Gorduras totais<strong>{formatar(totais.gordura_g, 1)} g</strong></span><span>Açúcares totais<strong>{comAcucares.length > 0 && comAcucares.length === doDia.length ? `${formatar(acucaresDia, 1)} g` : '—'}</strong></span><span>Sódio<strong>{comSodio.length > 0 && comSodio.length === doDia.length ? `${formatar(sodioDia, 1)} mg` : "—"}</strong></span></div>
+      <div className="comida-resumo-topo"><div><span>Total do dia</span><strong>{formatar(kcalDia)} <small>kcal</small></strong></div><span>{doDia.length} {doDia.length === 1 ? 'item' : 'itens'}</span></div>
+      <div className="comida-meta-diaria" aria-live="polite">{metaDia > 0 ? <><span>{rotuloMeta.titulo}: <strong>{formatar(metaDia)} kcal</strong></span><strong>{Math.round(kcalDia) === Math.round(metaDia) ? rotuloMeta.atingida : kcalDia < metaDia ? 'Restam ' + formatar(metaDia - kcalDia) + ' kcal' : formatar(kcalDia - metaDia) + rotuloMeta.acima}</strong><progress aria-label="Consumo em relação à referência alimentar" max={metaDia} value={Math.min(kcalDia, metaDia)} /></> : <><span>{data === hoje ? 'Complete seu perfil e rotina para estimar a manutenção, ou defina uma meta.' : 'Sem referência alimentar registrada para este dia.'}</span><button type="button" className="botao-secundario" onClick={() => setMetaAberta(true)}>Definir meta</button></>}</div>
+      <div className="comida-macros">{nutrientesDia.map(([campo, nome, unidade]) => <span key={campo}>{nome}<strong>{medido(somaNutriente(doDia, campo), unidade)}</strong></span>)}</div>
+      {totalParcial(doDia, nutrientesDia) && <p className="nota-resumo">Total parcial: há alimentos sem todos os nutrientes informados.</p>}
     </section>
     {medidaAberta && <EditorMedida medida={medidaAberta} fechar={() => setMedidaAberta(undefined)} />}
     {metaAberta && <PainelEnergia registrarPeso={registrarPeso} fechar={() => setMetaAberta(false)} />}
@@ -164,7 +172,7 @@ export function Comida() {
       <div className="comida-grade-nutrientes">
         {([['kcal', 'Calorias (kcal)'], ['proteina_g', 'Proteína (g)'], ['carbo_g', 'Carboidratos (g)'], ['fibra_g', 'Fibras (g, opcional)'], ['gordura_g', 'Gorduras totais (g)'], ['sodio_mg', 'Sódio (mg, opcional)'], ['acucares_g', 'Açúcares totais (g, opcional)']] as const).map(([campo, rotulo]) => <label key={campo}>{rotulo}<input required={campo !== 'sodio_mg' && campo !== 'fibra_g' && campo !== 'acucares_g'} inputMode="decimal" type="text" value={nutrientesNovos[campo]} onChange={e => setNutrientesNovos(atual => ({ ...atual, [campo]: e.target.value }))} placeholder="0" /></label>)}
       </div>
-      <p className="comida-nota-form">Informe os valores para a porção de referência indicada acima. Sem fibras? Deixe o campo vazio para registrar 0 g. Sódio e açúcares vazios continuam como não informados. Açúcares já fazem parte dos carboidratos e não somam calorias novamente.</p>
+      <p className="comida-nota-form">Informe os valores para a porção de referência indicada acima. Fibras, sódio e açúcares vazios continuam como não informados; use 0 só quando o rótulo disser 0. Açúcares já fazem parte dos carboidratos e não somam calorias novamente.</p>
       {erro && <p className="erro" role="alert">{erro}</p>}
     </form></Painel>}
 

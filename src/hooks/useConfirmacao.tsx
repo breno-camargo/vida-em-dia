@@ -10,6 +10,6 @@ export function useConfirmacao() {
   resposta.current?.(false)
   return new Promise<boolean>(resolve => { resposta.current = resolve; definir({ mensagem, acao }) })
  }
- const dialogo = pedido && <Painel centralizado titulo={pedido.acao} fechar={() => concluir(false)}><div className="confirmacao-app"><p>{pedido.mensagem}</p><button type="button" className="botao-secundario" autoFocus onClick={() => concluir(false)}>Voltar</button><button type="button" className="botao-principal" onClick={() => concluir(true)}>{pedido.acao}</button></div></Painel>
+ const dialogo = pedido && <Painel centralizado titulo={pedido.acao} fechar={() => concluir(false)}><div className="confirmacao-app"><p>{pedido.mensagem}</p><button type="button" className="botao-secundario" autoFocus data-foco-inicial onClick={() => concluir(false)}>Voltar</button><button type="button" className="botao-principal" onClick={() => concluir(true)}>{pedido.acao}</button></div></Painel>
  return { confirmar, dialogo }
 }
