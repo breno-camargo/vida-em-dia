@@ -176,3 +176,24 @@ test('exclusão que já apagou dados só é cancelada com confirmação explíci
  expect((await pg.query('select * from public.vida_em_dia_exclusao_conta where user_id=$1',[d])).rows).toHaveLength(0)
  expect((await pg.query('select * from public.vida_em_dia_tentativas_exclusao where user_id=$1',[d])).rows).toHaveLength(0)
 })
+
+test('purga SQL preserva histórico ativo de exercício eliminado e cardio de treino eliminado',async()=>{
+ await entrar(a,'service_role')
+ const agora=new Date().toISOString(),antigo=new Date(Date.now()-31*86400000).toISOString()
+ async function linha(tabela:string,id:string,dados:Record<string,unknown>,apagado:string|null=null){
+  await pg.query(`insert into public.${tabela}(id,user_id,criado_em,atualizado_em,apagado_em,dados) values($1,$2,$3,$3,$4,$5::jsonb)`,[id,a,agora,apagado,JSON.stringify({id,user_id:a,...dados})])
+ }
+ await linha('exercicios','ex-preservar',{nome:'Exercicio retirado'},antigo)
+ await linha('treinos','tr-preservar',{titulo:'Treino ativo'})
+ await linha('treinos','tr-removido',{titulo:'Treino retirado'},antigo)
+ await linha('treino_exercicios','item-preservar',{treino_id:'tr-preservar',exercicio_id:'ex-preservar',nome:'Historico'})
+ await linha('series_treino','serie-preservar',{treino_id:'tr-preservar',exercicio_id:'ex-preservar',repeticoes:8,peso_total:30})
+ await linha('cardio_sessoes','cardio-ex-preservar',{treino_id:'tr-preservar',exercicio_id:'ex-preservar',duracao_minutos:20})
+ await linha('cardio_sessoes','cardio-tr-preservar',{treino_id:'tr-removido',duracao_minutos:25})
+ await pg.exec('select public.vida_em_dia_purgar()')
+ for(const[nome,id,campo,valor]of [['treino_exercicios','item-preservar','nome','Historico'],['series_treino','serie-preservar','repeticoes',8],['cardio_sessoes','cardio-ex-preservar','duracao_minutos',20],['cardio_sessoes','cardio-tr-preservar','duracao_minutos',25]] as const){
+  const r=(await pg.query<{eliminado_em:string|null;dados:Record<string,unknown>}>(`select eliminado_em,dados from public.${nome} where id=$1`,[id])).rows[0]
+  expect(r.eliminado_em,`${nome} ativo deve sobreviver`).toBeNull();expect(r.dados[campo]).toBe(valor)
+ }
+ expect((await pg.query<{eliminado_em:string|null}>("select eliminado_em from public.exercicios where id='ex-preservar'")).rows[0].eliminado_em).not.toBeNull()
+})

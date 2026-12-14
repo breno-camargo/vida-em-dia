@@ -28,6 +28,14 @@ async function preparar() {
   return { ficha, ex }
 }
 
+test('exercicio novo sem personalizacao inicia as series com barra zero', async () => {
+  const { ficha } = await preparar()
+  const id = await iniciarTreino(ficha.id)
+  const series = await tabela('series_treino').where('treino_id').equals(id).toArray()
+  expect(series.length).toBeGreaterThan(0)
+  expect(series.every(s => s.peso_barra === 0 && s.peso_total === 0)).toBe(true)
+})
+
 test('primeira execucao herda a barra do cadastro sem inventar carga', async () => {
   const { ficha, ex } = await preparar()
   await tabela('exercicios').update(ex.id, { modo_carga: 'por_lado', peso_barra: 20 })

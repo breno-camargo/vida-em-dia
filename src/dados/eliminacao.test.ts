@@ -42,12 +42,13 @@ test.each(['mesclar','substituir'] as const)('backup antigo não reativa elimina
 test('purga exata após 30 dias, sem purgar remoção recente ou de outro proprietário',async()=>{
  const agora=Date.parse('2026-10-21T12:00:00Z'),base={...criarRegistro(),nome:'Teste',ordem:1}
  for(const[id,idade,user_id]of [['vence',30,usuario],['recente',29,usuario],['outro',40,'outro']] as const)await tabela('fichas').put({...base,id,user_id,apagado_em:new Date(agora-idade*86400000).toISOString()})
- await purgarRemovidos(agora)
+ await purgarComReferencia(agora)
  expect((await tabela('fichas').get('vence'))?.nome).toBeUndefined()
  expect((await tabela('fichas').get('recente'))?.nome).toBe('Teste')
  expect((await tabela('fichas').get('outro'))?.nome).toBe('Teste')
 })
 test('abrir a identidade purga antes de devolver o banco às telas',async()=>{
+ await relogioRetencao(Date.now())
  await tabela('fichas').put({...criarRegistro(),id:'abrir',nome:'Não deve permanecer',ordem:1,apagado_em:new Date(Date.now()-31*86400000).toISOString()})
  banco.close();await abrirIdentidade(usuario)
  const r=await banco.table('fichas').get('abrir');expect(r.eliminado_em).toBeTruthy();expect(Object.keys(r)).toHaveLength(4)
@@ -93,7 +94,7 @@ test('elimine registro criado antes do vínculo, com user_id nulo',async()=>{
 test('purgue registro sem dono depois da retenção',async()=>{
  const agora=Date.parse('2026-11-01T00:00:00.000Z')
  await tabela('fichas').put({...criarRegistro(null),id:'antiga-sem-dono',nome:'Removida há muito',ordem:1,apagado_em:new Date(agora-40*86400000).toISOString()})
- await purgarRemovidos(agora)
+ await purgarComReferencia(agora)
  expect((await tabela('fichas').get('antiga-sem-dono'))?.eliminado_em).toBeTruthy()
 })
 test('continue recusando registro de outro dono',async()=>{
@@ -123,7 +124,7 @@ test('excluir exercício do catálogo e purgar não elimina o histórico de trei
  // e nada diz sobre o histórico, 31 dias antes da purga automática.
  const agora=Date.parse('2026-11-01T12:00:00Z')
  await banco.table('exercicios').update(ex.id,{apagado_em:new Date(agora-31*86400000).toISOString()})
- await purgarRemovidos(agora)
+ await purgarComReferencia(agora)
  expect((await banco.table('exercicios').get(ex.id)).eliminado_em).toBeTruthy()
  for(const[nome,id,campo,valor]of [['series_treino','serie-feita','repeticoes',8],['treino_exercicios','item-feito','nome','Agachamento'],['cardio_sessoes','cardio-vinculado','duracao_minutos',20]] as const){
   const r=await banco.table(nome).get(id)
@@ -144,7 +145,7 @@ test('remover o treino do histórico e purgar elimina as séries, mas não o car
  const {treino}=await historicoSintetico()
  const agora=Date.parse('2026-11-01T12:00:00Z')
  await banco.table('treinos').update(treino.id,{apagado_em:new Date(agora-31*86400000).toISOString()})
- await purgarRemovidos(agora)
+ await purgarComReferencia(agora)
  // Série e item não existem fora do treino: vão com ele.
  expect((await banco.table('series_treino').get('serie-feita')).eliminado_em).toBeTruthy()
  expect((await banco.table('treino_exercicios').get('item-feito')).eliminado_em).toBeTruthy()
@@ -165,7 +166,7 @@ test('a purga não varre tabela inteira e não abre transação de escrita sem n
  const varredura=vi.spyOn(Object.getPrototypeOf(tabela('fotos')) as {toArray:()=>Promise<unknown[]>},'toArray')
  const escrita=vi.spyOn(banco,'transaction')
  try{
-  await purgarRemovidos(agora)
+  await purgarComReferencia(agora)
   // Nenhuma leitura de tabela inteira: só o índice apagado_em, que no IndexedDB
   // não indexa linha ativa.
   expect(varredura).not.toHaveBeenCalled()
@@ -174,7 +175,7 @@ test('a purga não varre tabela inteira e não abre transação de escrita sem n
   expect(escrita).not.toHaveBeenCalled()
   // Com algo vencido, a purga volta a escrever e elimina de verdade.
   await tabela('fichas').put({...criarRegistro(usuario),id:'vence',nome:'Teste',ordem:2,apagado_em:new Date(agora-31*86400000).toISOString()})
-  await purgarRemovidos(agora)
+  await purgarComReferencia(agora)
   expect(escrita).toHaveBeenCalled()
   expect((await tabela('fichas').get('vence'))?.nome).toBeUndefined()
   expect((await tabela('fichas').get('recente'))?.nome).toBe('Teste')
@@ -192,7 +193,7 @@ test('remoção em data fora do formato de toISOString ainda vence no prazo',asy
  await tabela('fichas').put({...criarRegistro(usuario),id:'sem-ms',nome:'Teste',ordem:1,apagado_em:'2026-09-21T12:00:00Z'})
  await tabela('fichas').put({...criarRegistro(usuario),id:'fuso',nome:'Teste',ordem:2,apagado_em:'2026-09-22T01:00:00+14:00'})
  expect(Date.parse('2026-09-21T12:00:00Z')).toBe(agora-30*86400000)
- await purgarRemovidos(agora)
+ await purgarComReferencia(agora)
  expect((await tabela('fichas').get('sem-ms'))?.nome).toBeUndefined()
  expect((await tabela('fichas').get('fuso'))?.nome).toBeUndefined()
 })
@@ -203,7 +204,7 @@ test('o relógio da retenção não avança mais de uma janela por abertura',asy
  await tabela('fichas').put({...criarRegistro(usuario),id:'recente',nome:'Teste',ordem:1,apagado_em:new Date(agora-5*dia).toISOString()})
  await tabela('fichas').put({...criarRegistro(usuario),id:'antiga',nome:'Teste',ordem:2,apagado_em:new Date(agora-40*dia).toISOString()})
  // Abertura normal: a marca é semeada e a purga é a de sempre.
- await purgarRemovidos(agora)
+ await purgarComReferencia(agora)
  expect((await tabela('fichas').get('antiga'))?.nome).toBeUndefined()
  expect((await tabela('fichas').get('recente'))?.nome).toBe('Teste')
  // Agora o relógio do aparelho salta dez anos. Sem o teto, esta abertura eliminava
@@ -216,7 +217,7 @@ test('o relógio da retenção não avança mais de uma janela por abertura',asy
 })
 test('quem passou meses sem abrir não perde a purga do que de fato venceu',async()=>{
  const agora=Date.parse('2026-10-21T12:00:00Z'),dia=86400000
- await purgarRemovidos(agora)
+ await purgarComReferencia(agora)
  await tabela('fichas').put({...criarRegistro(usuario),id:'velha',nome:'Teste',ordem:1,apagado_em:new Date(agora-40*dia).toISOString()})
  // Noventa dias depois, numa única abertura: o teto protege o recente, não atrasa
  // o que já passou dos 30 dias pelo relógio da abertura anterior.
@@ -232,3 +233,9 @@ test('relógio atrasado não retrocede a marca da retenção',async()=>{
  expect(await relogioRetencao(agora-365*dia)).toBe(agora-365*dia)
  expect(await relogioRetencao(agora)).toBe(agora)
 })
+
+// Casos de prazo assumem uma abertura anterior normal; primeira abertura tem regressao propria.
+async function purgarComReferencia(agora:number){
+ if(!await banco.table('controle').get('relogio_retencao'))await relogioRetencao(agora)
+ await purgarRemovidos(agora)
+}

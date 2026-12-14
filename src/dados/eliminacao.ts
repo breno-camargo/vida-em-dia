@@ -68,16 +68,22 @@ export async function eliminarRegistro(nome:string,id:string,confirmado:boolean)
 // em controle — tabela local por identidade, que não sincroniza nem entra no
 // backup — porque ela testemunha ESTE aparelho, e nunca retrocede: relógio
 // atrasado também não serve de referência para purgar mais. A primeira abertura
-// depois desta versão ainda não tem marca e segue com o relógio cru, como antes.
+// depois desta versão apenas semeia a referência; não autoriza eliminar conteúdo.
 const CHAVE_RELOGIO='relogio_retencao'
 export async function relogioRetencao(agora=Date.now()) {
  const guardado=Number((await banco.table('controle').get(CHAVE_RELOGIO))?.valor)
+ if(!Number.isFinite(guardado)||guardado<=0){
+  await banco.table('controle').put({chave:CHAVE_RELOGIO,valor:agora})
+  return null
+ }
  const marca=Number.isFinite(guardado)?guardado:agora
  await banco.table('controle').put({chave:CHAVE_RELOGIO,valor:Math.max(marca,Math.min(agora,marca+RETENCAO_REMOVIDOS_DIAS*86400000))})
  return Math.min(agora,marca)
 }
 export async function purgarRemovidos(agora=Date.now()) {
- const limite=await relogioRetencao(agora)-RETENCAO_REMOVIDOS_DIAS*86400000,vencidos:[string,string][]=[]
+ const referencia=await relogioRetencao(agora)
+ if(referencia===null)return
+ const limite=referencia-RETENCAO_REMOVIDOS_DIAS*86400000,vencidos:[string,string][]=[]
  for(const t of tabelasDados().filter(t=>t.name!=='configuracoes'))for(const r of await t.where('apagado_em').above('').toArray()){
   if((!r.user_id||r.user_id===identidadeAtual())&&!eliminado(r)&&r.apagado_em&&Date.parse(r.apagado_em)<=limite)vencidos.push([t.name,r.id])
  }
@@ -85,7 +91,10 @@ export async function purgarRemovidos(agora=Date.now()) {
  // escrita sobre todas as tabelas, com o lock de exclusão, só para constatar isso.
  if(!vencidos.length)return
  return comExclusaoSync(()=>banco.transaction('rw',banco.tables,async()=>{
-  for(const[nome,id]of vencidos)await eliminarNaTransacao(nome,id,new Date(agora).toISOString())
+  for(const[nome,id]of vencidos){
+   const atual=await banco.table(nome).get(id)
+   if(atual?.apagado_em&&!eliminado(atual)&&Date.parse(atual.apagado_em)<=limite)await eliminarNaTransacao(nome,id,new Date(agora).toISOString())
+  }
  }))
 }
 export async function processarRemocoesStorage(usuario:string,remover:(caminho:string)=>Promise<void>) {

@@ -39,12 +39,15 @@ create or replace function public.vida_em_dia_purgar() returns void language plp
  update public.fotos set eliminado_em=clock_timestamp() where eliminado_em is null and apagado_em<=clock_timestamp()-make_interval(days=>public.vida_em_dia_retencao_dias());
 update public.ficha_exercicios as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.fichas as p where p.user_id=f.user_id and p.id=f.dados->>'ficha_id' and p.eliminado_em is not null);
 update public.ficha_exercicios as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.exercicios as p where p.user_id=f.user_id and p.id=f.dados->>'exercicio_id' and p.eliminado_em is not null);
+-- Historico ativo referencia o catalogo como procedencia, nao como composicao.
+-- Cardio e independente do treino vinculado. Paridade com eliminacao.ts:
+-- apenas filhos de vinculo ja removidos acompanham a eliminacao do pai.
 update public.treino_exercicios as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.treinos as p where p.user_id=f.user_id and p.id=f.dados->>'treino_id' and p.eliminado_em is not null);
-update public.treino_exercicios as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.exercicios as p where p.user_id=f.user_id and p.id=f.dados->>'exercicio_id' and p.eliminado_em is not null);
+update public.treino_exercicios as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and f.apagado_em is not null and exists(select 1 from public.exercicios as p where p.user_id=f.user_id and p.id=f.dados->>'exercicio_id' and p.eliminado_em is not null);
 update public.series_treino as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.treinos as p where p.user_id=f.user_id and p.id=f.dados->>'treino_id' and p.eliminado_em is not null);
-update public.series_treino as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.exercicios as p where p.user_id=f.user_id and p.id=f.dados->>'exercicio_id' and p.eliminado_em is not null);
-update public.cardio_sessoes as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.treinos as p where p.user_id=f.user_id and p.id=f.dados->>'treino_id' and p.eliminado_em is not null);
-update public.cardio_sessoes as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.exercicios as p where p.user_id=f.user_id and p.id=f.dados->>'exercicio_id' and p.eliminado_em is not null);
+update public.series_treino as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and f.apagado_em is not null and exists(select 1 from public.exercicios as p where p.user_id=f.user_id and p.id=f.dados->>'exercicio_id' and p.eliminado_em is not null);
+update public.cardio_sessoes as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and f.apagado_em is not null and exists(select 1 from public.treinos as p where p.user_id=f.user_id and p.id=f.dados->>'treino_id' and p.eliminado_em is not null);
+update public.cardio_sessoes as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and f.apagado_em is not null and exists(select 1 from public.exercicios as p where p.user_id=f.user_id and p.id=f.dados->>'exercicio_id' and p.eliminado_em is not null);
 update public.fotos as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.medidas_corporais as p where p.user_id=f.user_id and p.id=f.dados->>'medida_id' and p.eliminado_em is not null);
 update public.fotos as f set eliminado_em=clock_timestamp() where f.eliminado_em is null and exists(select 1 from public.exercicios as p where p.user_id=f.user_id and p.id=f.dados->>'exercicio_id' and p.eliminado_em is not null);
 end $$;

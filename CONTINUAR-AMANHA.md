@@ -1,3 +1,11 @@
+## 13/12/2026 — revisão adicional local (`fix/revisao-auditoria-perdas`)
+
+- Corrigida a divergência entre a eliminação do cliente e a purga SQL: eliminar exercício do catálogo preserva séries, itens de treino e cardio ativos; eliminar treino preserva cardio ativo vinculado. Regressão executa migrations em PostgreSQL sintético e confere conteúdo sobrevivente.
+- Primeira abertura sem referência prévia de retenção apenas registra a data e adia a purga. Regressões cobrem relógio adiantado e retomada normal da limpeza. A purga reconfere o estado do registro dentro da transação antes de eliminar.
+- Confirmado por testes: exercícios novos iniciam com barra zero; valores personalizados e zero explícito do histórico são respeitados.
+- Limitação mantida: datas incorretas persistentes em várias aberturas ainda não têm uma fonte confiável de tempo offline. Adiar a primeira purga não equivale a validar o relógio pelo servidor.
+- Trabalho em checkout isolado; nenhuma migration remota, push ou merge. A IA em stand-by no checkout original não foi alterada.
+
 ## 01/11/2026 — rodada de correções de auditoria (branch `correcoes/auditoria-20261101`)
 
 Seis etapas, sem push, sem merge em main, sem SQL remoto, só dados sintéticos.
