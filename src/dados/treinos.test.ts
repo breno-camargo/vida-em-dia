@@ -502,3 +502,29 @@ test('a preferência de total x por lado da série anterior continua valendo', a
   const proximo = await iniciarTreino(ficha.id)
   expect((await tabela('series_treino').where('treino_id').equals(proximo).toArray()).every(s => s.modo_carga === 'por_lado')).toBe(true)
 })
+
+test('treino de ontem termina na ultima serie e permite iniciar a mesma ficha novamente', async () => {
+ const { ficha } = await preparar()
+ await comPeso()
+ const id = await iniciarTreino(ficha.id)
+ const ontem = new Date(); ontem.setDate(ontem.getDate()-1); ontem.setHours(18,0,0,0)
+ const inicio=ontem.toISOString(),ultima=new Date(ontem.getTime()+90*60000).toISOString()
+ await tabela('treinos').update(id,{inicio,data:inicio.slice(0,10)})
+ const series=await tabela('series_treino').where('treino_id').equals(id).toArray()
+ await tabela('series_treino').update(series[0].id,{concluida_em:ultima,peso_total:30})
+ await tabela('series_treino').update(series[1].id,{concluida_em:new Date(ontem.getTime()+120*60000).toISOString(),apagado_em:new Date().toISOString()})
+ const novo=await iniciarTreino(ficha.id,true)
+ const antigo=(await tabela('treinos').get(id))!
+ expect(novo).not.toBe(id);expect(antigo.fim).toBe(ultima);expect(antigo.duracao_minutos).toBe(90)
+ expect(antigo.calorias).toBe(600);expect(antigo.apagado_em).toBeNull()
+ expect(Date.parse(antigo.atualizado_em)).toBeGreaterThan(Date.parse(ultima))
+ expect((await tabela('series_treino').get(series[0].id))?.concluida_em).toBe(ultima)
+})
+
+test('treino antigo sem serie concluida nao inventa horario nem cancela o registro', async () => {
+ const { ficha }=await preparar(),id=await iniciarTreino(ficha.id)
+ await tabela('treinos').update(id,{data:'2026-01-01',inicio:'2026-01-01T18:00:00Z'})
+ await expect(iniciarTreino(ficha.id,true)).rejects.toThrow('Nenhuma série concluída')
+ expect((await tabela('treinos').get(id))?.fim).toBeUndefined()
+ expect(await tabela('treinos').count()).toBe(1)
+})

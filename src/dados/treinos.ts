@@ -3,6 +3,7 @@ import { banco, tabela } from './banco'
 import { criarRegistro, repositorio } from './repositorio'
 import type { Exercicio, SerieTreino, Treino, TreinoExercicio } from './modelos'
 import { dataLocal } from '../utilitarios/data'
+import { fimPelaUltimaSerie, treinoDeOutroDia } from '../utilitarios/fimTreino'
 import { cargaTotal, validarSerie, caloriasDoTreino } from '../utilitarios/treino'
 import { desempenho, efetivas } from '../utilitarios/evolucao'
 
@@ -119,13 +120,15 @@ export async function iniciarTreino(ficha_id?: string, encerrarAtual: boolean | 
   return banco.transaction('rw', banco.tables, async () => {
     const ativo = await treinoAtivo()
     if (ativo) {
-      if (ativo.ficha_id === ficha_id) { await completarCardioDaFicha(ativo.id); return ativo.id }
+      if (ativo.ficha_id === ficha_id && !encerrarAtual) { await completarCardioDaFicha(ativo.id); return ativo.id }
       if (!encerrarAtual && await treinoSemAtividade(ativo)) {
         await cancelarTreino(ativo.id)
       } else if (encerrarAtual === 'cancelar') {
         await cancelarTreino(ativo.id)
       } else if (encerrarAtual) {
-        const fim = new Date().toISOString()
+        const agora = new Date().toISOString()
+        const series = await tabela('series_treino').where('treino_id').equals(ativo.id).toArray()
+        const fim = treinoDeOutroDia(ativo) ? fimPelaUltimaSerie(ativo, series) : agora
         const minutosReais = Math.max(0, (Date.parse(fim) - Date.parse(ativo.inicio)) / 60000)
         const minutos = Math.round(minutosReais)
         const medidas = await tabela('medidas_corporais').filter(m => !m.apagado_em && Boolean(m.peso)).sortBy('data')
@@ -134,9 +137,8 @@ export async function iniciarTreino(ficha_id?: string, encerrarAtual: boolean | 
         // esforço: a ficha aberta e abandonada cobrava o relógio inteiro sem
         // uma única série concluída. caloriasDoTreino usa o mesmo critério do
         // volume, desconta o cardio feito dentro do treino e limita a duração.
-        const series = await tabela('series_treino').where('treino_id').equals(ativo.id).toArray()
         const minutosCardio = (await tabela('cardio_sessoes').where('treino_id').equals(ativo.id).filter(c => !c.apagado_em).toArray()).reduce((total, c) => total + c.duracao_minutos, 0)
-        await tabela('treinos').update(ativo.id, { fim, duracao_minutos: minutos, peso_corporal: peso, calorias: caloriasDoTreino(peso, minutosReais, minutosCardio, series), descanso_fim: null, atualizado_em: fim })
+        await tabela('treinos').update(ativo.id, { fim, duracao_minutos: minutos, peso_corporal: peso, calorias: caloriasDoTreino(peso, minutosReais, minutosCardio, series), descanso_fim: null, atualizado_em: agora })
       } else {
         throw new Error(`Há um treino em andamento: ${ativo.titulo ?? 'Treino anterior'}. Use “Continuar treino” e finalize-o antes de iniciar outro.`)
       }

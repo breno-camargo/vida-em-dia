@@ -1,4 +1,5 @@
 import { formatarNomeFicha } from '../dados/fichas'
+import { fimPelaUltimaSerie, treinoDeOutroDia } from '../utilitarios/fimTreino'
 import { ResumoCardioDia } from './ResumoCardioDia'
 import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -12,7 +13,11 @@ export function ResumoTreino({ treino, series, anterior, pesoInicial, finalizar,
 }) {
   const [agora, definirAgora] = useState(Date.now)
   useEffect(() => { if (treino.fim) return; const timer = setInterval(() => definirAgora(Date.now()), 1000); return () => clearInterval(timer) }, [treino.fim])
-  const minutosReais = Math.max(0, ((treino.fim ? Date.parse(treino.fim) : agora) - Date.parse(treino.inicio)) / 60000)
+  let fimRecuperado: string | undefined
+  if (!treino.fim && treinoDeOutroDia(treino, agora)) {
+    try { fimRecuperado = fimPelaUltimaSerie(treino, series, agora) } catch { /* Sem série válida: finalizar explica o impedimento. */ }
+  }
+  const minutosReais = Math.max(0, ((treino.fim ? Date.parse(treino.fim) : fimRecuperado ? Date.parse(fimRecuperado) : agora) - Date.parse(treino.inicio)) / 60000)
   const minutos = Math.round(minutosReais)
   const peso = treino.fim ? treino.peso_corporal ?? 0 : pesoInicial ?? 0
   const [erro, definirErro] = useState('')
@@ -34,6 +39,7 @@ export function ResumoTreino({ treino, series, anterior, pesoInicial, finalizar,
   const exerciciosFeitos = new Set(concluidas.map(s => s.exercicio_id)).size
   return <section className="formulario resumo-treino"><div className="resumo-titulo"><span className="etiqueta">SEU TREINO</span><h2>{treino.fim ? 'Treino concluído' : 'Pronto para finalizar?'}</h2><p>{formatarNomeFicha(treino.titulo ?? 'Treino livre')}</p></div>
     <div className="metricas-resumo"><div><span>Duração</span><strong>{minutosReais > 0 && minutosReais < 1 ? <small>Menos de 1 min</small> : <>{minutos}<small> min</small></>}</strong></div><div><span>Volume total</span><strong>{volume.toLocaleString('pt-BR')}<small> kg</small></strong></div><div><span>Exercícios de força</span><strong>{exerciciosFeitos}</strong></div><div><span>Séries concluídas</span><strong>{contadas.length}{aquecimentos > 0 && <small> +{aquecimentos} aquec.</small>}</strong></div></div>
+    {fimRecuperado && <p className="nota-resumo">Treino de outro dia: o término será o horário da última série concluída ({new Date(fimRecuperado).toLocaleString('pt-BR')}). O período depois dela não entra na duração.</p>}
     <p className="nota-resumo">O volume e a contagem de séries consideram as séries concluídas, sem aquecimentos.</p>
     {anterior && <p className="comparacao-resumo">Última sessão: {volume - anterior.volume >= 0 ? '+' : ''}{(volume - anterior.volume).toLocaleString('pt-BR')} kg de volume.</p>}
     <div className="calorias-resumo"><span>Calorias da musculação</span><strong>{exibido === undefined ? '—' : `${exibido.toLocaleString('pt-BR')} kcal`}</strong><small>{exibido === undefined ? 'Cadastre seu peso na aba Medidas para estimar as calorias.' : minutosCardio > 0 ? 'Estimativa pelo peso cadastrado e pela duração, sem os minutos de cardio: eles já contam na própria sessão.' : 'Estimativa automática pelo peso cadastrado e duração.'}</small></div>

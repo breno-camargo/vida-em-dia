@@ -20,6 +20,7 @@ import { volumeSeries } from '../utilitarios/treino'
 import { Descanso } from '../componentes/Descanso'
 import { Serie } from '../componentes/Serie'
 import { ResumoTreino } from '../componentes/ResumoTreino'
+import { fimPelaUltimaSerie, treinoDeOutroDia } from '../utilitarios/fimTreino'
 import { AjudaExercicio } from '../componentes/AjudaExercicio'
 import { EditorExercicio } from '../componentes/EditorExercicio'
 import { useTelaLigada } from '../hooks/useTelaLigada'
@@ -154,8 +155,9 @@ export function ModoTreino({ id, online, fechar, abrirResumo = false, concluido 
   const atualizarDescanso = async (fim: string | null) => { await tabela('treinos').update(id, { descanso_fim: fim, atualizado_em: new Date().toISOString() }) }
   if (resumo || treino.fim) return <>{dialogo}<ResumoTreino treino={treino} series={series} anterior={comparacao} pesoInicial={peso} fechar={fechar} voltar={() => definirResumo(false)} finalizar={async (peso_corporal, calorias) => {
     if (proxima && !await confirmar('Ainda existem séries pendentes. Finalizar somente com as séries concluídas?', "Finalizar treino")) return
-    const fim = new Date().toISOString()
-    await tabela('treinos').update(id, { fim, duracao_minutos: Math.round((Date.parse(fim) - Date.parse(treino.inicio)) / 60000), calorias, peso_corporal, descanso_fim: null, atualizado_em: fim })
+    const agora = new Date().toISOString()
+    const fim = treinoDeOutroDia(treino) ? fimPelaUltimaSerie(treino, series) : agora
+    await tabela('treinos').update(id, { fim, duracao_minutos: Math.round((Date.parse(fim) - Date.parse(treino.inicio)) / 60000), calorias, peso_corporal, descanso_fim: null, atualizado_em: agora })
     tela.parar()
     concluido(id)
     window.scrollTo({ top: 0 })
